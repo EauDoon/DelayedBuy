@@ -1,3 +1,4 @@
+import { mountMerchant } from './merchant.mjs';
 import { mountCapacity } from './capacity.mjs';
 import { applyAction, demoLedger, getView, validateLedger } from '../core/ledger.mjs';
 import { reportPage, reportResults } from './report.mjs';
@@ -17,7 +18,7 @@ const accountNames = { card_demo: 'Demo card', wallet_demo: 'Demo wallet', hold_
 const eventNames = { held: 'Hold funded', completed: 'Purchase completed', refunded: 'Principal returned' };
 const reportChoice = { basket:100, days:7, apr:4 };
 let navigationEpoch = 0;
-const pageNames = { capacity: 'Capacity lab', map: 'Rehearsal map', reservation: '24-hour reservation', report:'The price of a pause', home: 'Sleep on it.', how: 'How it works', checkout: 'Start a demo hold', customer: 'Customer view', merchant: 'Merchant view' };
+const pageNames = { sandbox: 'Merchant sandbox', capacity: 'Capacity lab', map: 'Rehearsal map', reservation: '24-hour reservation', report:'The price of a pause', home: 'Sleep on it.', how: 'How it works', checkout: 'Start a demo hold', customer: 'Customer view', merchant: 'Merchant view' };
 const main = document.querySelector('#main');
 const feedback = document.querySelector('#feedback');
 const dialog = document.querySelector('#confirm-dialog');
@@ -163,7 +164,7 @@ function route() {
   return { page: name && Object.hasOwn(pageNames, name) ? name : 'home', id };
 }
 function usesFundedState(page) {
-  return !['reservation', 'map', 'report','capacity'].includes(page);
+  return !['sandbox', 'reservation', 'map', 'report','capacity'].includes(page);
 }
 function statusOf(order) {
   if (order.eligible) return { key: 'ready', label: 'Ready to decide' };
@@ -202,6 +203,7 @@ function homePage() {
         <p class="pause-deck">Like the lamp? Ask for a day to decide. If the simulated merchant accepts, they hold the lamp at the agreed price for up to 24 hours.</p>
         <a class="pause-cta" href="#reservation">Try the 24-hour reservation ${icon('arrow',19)}</a>
         <p class="pause-small">S$0 due. No purchase. Fictional item.</p>
+        <div class="pause-links"><a href="#sandbox">Open the multi-item merchant sandbox ${icon('diagonal',15)}</a></div>
       </div>
       <figure class="studio-figure">
         <div class="studio-stage">
@@ -360,6 +362,7 @@ function render() {
     return;
   }
   leaveReservation();
+  if (page === 'sandbox') { stopVisual = mountMerchant(main); return; }
   if (page === 'map') { stopVisual = mountRehearsalMap(main, id); return; }
   if (page === 'capacity') { mountCapacity(main); return; }
   if (page === 'report') { main.innerHTML = reportPage(reportChoice.basket, reportChoice.days, reportChoice.apr); return; }

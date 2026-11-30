@@ -940,6 +940,8 @@ def main():
         direct = ('direct_file', 'direct_file_reservation', 'file_static_map')
         if any(standalone[key]['status'] == 'failed' for key in direct) or any(standalone[key]['status'] != 'passed' for key in required):
             return 1
+        from merchant_browser import run as merchant_browser
+        merchant_browser(standalone_path, static_site)
     return 0 if passed == len(run.cases) else 1
 
 
