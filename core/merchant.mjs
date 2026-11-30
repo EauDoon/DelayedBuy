@@ -13,6 +13,8 @@ const FIELDS = {
   price: ['sku', 'priceCents'],
   stock: ['sku', 'delta', 'reason'],
   stocktake: ['reason', 'lines'],
+  shortage: ['sku', 'counted', 'expectedSeq', 'reason'],
+  resolveShortage: ['sku', 'caseId', 'counted', 'expectedSeq', 'reason'],
   checkout: ['shopper', 'lines', 'coolingHours', 'quotedAt'],
   complete: ['orderId', 'actor'],
   cancel: ['orderId', 'actor'],
@@ -48,6 +50,12 @@ function command(input) {
   if (c.type === 'stock') {
     check(integer(c.delta, -1000, 1000) && c.delta !== 0, 'Use a nonzero stock movement of up to 1,000 units.');
     check(label(c.reason), 'Give a stock movement reason of 1 to 80 characters.');
+  }
+  if (c.type === 'shortage' || c.type === 'resolveShortage') {
+    check(integer(c.counted, 0, 100_000), 'Enter a whole physical count between 0 and 100,000 units.');
+    check(Number.isSafeInteger(c.expectedSeq) && c.expectedSeq >= 0, 'Invalid reviewed inventory revision.');
+    check(label(c.reason), 'Give a shortage case note of 1 to 80 characters.');
+    if (c.type === 'resolveShortage') check(validId(c.caseId), 'Invalid shortage case ID.');
   }
   if (c.type === 'stocktake') {
     check(label(c.reason), 'Give a stocktake reason of 1 to 80 characters.');
@@ -101,8 +109,13 @@ function countLines(lines, reviewed) {
   });
 }
 
-function countResult(item, counted, expectedSeq) {
+function requireClearSku(sku, caseId) {
+  check(!caseId, 'SKU ' + sku + ' has open shortage case ' + caseId + '. Resolve the case after a safe recount.');
+}
+
+function countResult(item, counted, expectedSeq, caseId = item?.shortageCaseId) {
   check(item, 'Unknown stocktake SKU.');
+  requireClearSku(item.sku, caseId);
   check(counted >= item.reserved, 'Count for ' + item.sku + ' is below reserved units. Review the allocation.');
   return {sku: item.sku, name: item.name, recorded: item.onHand, counted, reservedAtCount: item.reserved,
     deltaOnHand: counted - item.onHand, availableAfter: counted - item.reserved, expectedSeq};
@@ -131,7 +144,7 @@ function post(book, kind, values) {
 
 function opening() {
   const book = {now: START, catalog: new Map(), orders: new Map(), requests: new Map(),
-    entries: [], inventorySeq: new Map(), requestId: null, openOrders: new Set()};
+    entries: [], inventorySeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
   for (const [sku, name, priceCents, count] of SEED) {
     book.catalog.set(sku, product(sku, name, priceCents, count));
     post(book, 'opening stock', {sku, deltaOnHand: count});
@@ -149,6 +162,7 @@ function checkout(book, c) {
   check(c.quotedAt === book.now, 'The simulation clock changed. Review the basket and deadlines again.');
   const lines = c.lines.map(({sku, priceCents, quantity}) => {
     const item = findProduct(book, sku);
+    requireClearSku(sku, book.openShortages.get(sku));
     check(item.priceCents === priceCents, 'A listed price changed. Review the basket again.');
     check(quantity <= item.onHand - item.reserved, 'Insufficient available stock. Review the basket.');
     return {sku, name: item.name, quantity, priceCents};
@@ -214,6 +228,29 @@ function returnLine(book, c) {
     deltaOnHand: restocked, paidCents: -refundCents, refundedCents: refundCents});
 }
 
+function shortageCase(book, c) {
+  const {sku, counted, expectedSeq, reason} = c;
+  const item = findProduct(book, sku);
+  const openId = book.openShortages.get(sku);
+  check(expectedSeq === (book.inventorySeq.get(sku) ?? 0), 'Inventory changed for ' + sku + '. Review the count again.');
+  const recorded = item.onHand;
+  const reservedAtCount = item.reserved;
+  if (c.type === 'shortage') {
+    requireClearSku(sku, openId);
+    check(counted < reservedAtCount, 'Open a shortage only when the observed count is below reserved units.');
+    book.openShortages.set(sku, c.requestId);
+    // Preserve existing allocations and book stock until a safe recount can be applied.
+    post(book, 'shortage opened', {sku, caseId: c.requestId, counted, recorded, reservedAtCount, expectedSeq, reason});
+  } else {
+    check(openId === c.caseId, 'This case is no longer the active shortage for ' + sku + '.');
+    check(counted >= reservedAtCount, 'Recount is below reserved units. Keep the shortage open.');
+    item.onHand = counted;
+    book.openShortages.delete(sku);
+    post(book, 'shortage resolved', {sku, caseId: c.caseId, counted, recorded, reservedAtCount, expectedSeq,
+      reason, deltaOnHand: counted - recorded});
+  }
+}
+
 function apply(book, c) {
   book.requestId = c.requestId;
   switch (c.type) {
@@ -233,11 +270,15 @@ function apply(book, c) {
       post(book, 'adjust stock', {sku: c.sku, reason: c.reason, deltaOnHand: c.delta});
       break;
     }
+    case 'shortage':
+    case 'resolveShortage':
+      shortageCase(book, c);
+      break;
     case 'stocktake': {
       // Validate the complete batch before changing the first shelf.
       const rows = c.lines.map(({sku, counted, expectedSeq}) => {
         check(expectedSeq === (book.inventorySeq.get(sku) ?? 0), 'Inventory changed for ' + sku + '. Review the count again.');
-        return countResult(book.catalog.get(sku), counted, expectedSeq);
+        return countResult(book.catalog.get(sku), counted, expectedSeq, book.openShortages.get(sku));
       });
       for (const {sku, counted, recorded, reservedAtCount, expectedSeq, deltaOnHand} of rows) {
         book.catalog.get(sku).onHand = counted;
@@ -258,7 +299,10 @@ function apply(book, c) {
       check(book.openOrders.has(order), 'This order is already closed.');
       check(c.actor === order.shopper || (c.type === 'cancel' && c.actor === 'merchant'),
         'Only the owning shopper may decide, or the merchant may cancel.');
-      if (c.type === 'complete') check(book.now >= order.readyAt, 'Cooling-off period is still running.');
+      if (c.type === 'complete') {
+        for (const {sku} of order.lines) requireClearSku(sku, book.openShortages.get(sku));
+        check(book.now >= order.readyAt, 'Cooling-off period is still running.');
+      }
       close(book, order, c.type === 'complete' ? 'completed' : 'cancelled', c.actor, book.now);
       break;
     }
@@ -271,8 +315,10 @@ function apply(book, c) {
     }
   }
   book.requests.set(c.requestId, JSON.stringify(c));
-  // Keep one command per open order available so every reservation can be closed.
-  check(book.requests.size + book.openOrders.size <= LIMIT, 'Merchant journal capacity reached. Export the journal.');
+  // Reserve one command to close each order and each case. At the boundary an
+  // operator can release orders, then resolve shortages using fresh counts.
+  check(book.requests.size + book.openOrders.size + book.openShortages.size <= LIMIT,
+    'Merchant journal capacity reached. Export the journal.');
 }
 
 function replay(state) {
@@ -310,10 +356,24 @@ function reconcile(book) {
   const stock = new Map();
   const money = new Map();
   const returnLines = new Map();
+  const activeCases = new Map();
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
   for (const p of book.entries) {
     if (p.sku) {
       const balance = stock.get(p.sku) ?? {onHand: 0, reserved: 0, sold: 0, lastSeq: 0};
+      if (p.kind === 'shortage opened' || p.kind === 'shortage resolved') {
+        const opening = p.kind === 'shortage opened';
+        const current = activeCases.get(p.sku);
+        if (p.recorded !== balance.onHand || p.reservedAtCount !== balance.reserved || p.expectedSeq !== balance.lastSeq ||
+          p.deltaReserved !== 0 || p.orderId !== null || Object.keys(totals).some(k => p[k] !== 0) ||
+          (opening ? current || p.caseId !== p.requestId || p.counted >= balance.reserved || p.deltaOnHand !== 0
+            : current !== p.caseId || p.counted < balance.reserved || p.counted !== balance.onHand + p.deltaOnHand))
+          issues.push('Shortage posting mismatch for ' + p.caseId);
+        if (opening) activeCases.set(p.sku, p.caseId);
+        else activeCases.delete(p.sku);
+      } else if (activeCases.has(p.sku) && ['stocktake','reserve','fulfil'].includes(p.kind)) {
+        issues.push('Blocked SKU movement for ' + p.sku);
+      }
       if (p.kind === 'stocktake' && (p.recorded !== balance.onHand || p.reservedAtCount !== balance.reserved ||
         p.expectedSeq !== balance.lastSeq || p.counted !== balance.onHand + p.deltaOnHand ||
         p.counted < balance.reserved || p.deltaReserved !== 0 || p.orderId !== null ||
@@ -382,7 +442,8 @@ function reconcile(book) {
   for (const item of book.catalog.values()) {
     const movements = stock.get(item.sku);
     const a = allocations.get(item.sku);
-    if (['onHand','reserved','sold'].some(k => (movements?.[k] ?? 0) !== item[k]) ||
+    if (book.openShortages.get(item.sku) !== activeCases.get(item.sku) ||
+      ['onHand','reserved','sold'].some(k => (movements?.[k] ?? 0) !== item[k]) ||
       ['returned', 'restocked', 'writtenOff'].some(k => (item[k] ?? 0) !== (a?.[k] ?? 0)) ||
       item.reserved !== (a?.reserved ?? 0) || item.sold !== (a?.sold ?? 0) || item.onHand < item.reserved)
       issues.push('Inventory mismatch for ' + item.sku);
@@ -392,7 +453,11 @@ function reconcile(book) {
 
 export function merchantView(state) {
   const book = replay(state);
-  const catalog = Array.from(book.catalog.values(), item => ({...item, available: item.onHand - item.reserved}));
+  const catalog = Array.from(book.catalog.values(), item => {
+    const shortageCaseId = book.openShortages.get(item.sku);
+    if (shortageCaseId) return {...item, available: 0, shortageCaseId};
+    return {...item, available: item.onHand - item.reserved};
+  });
   return {now: book.now, catalog, orders: [...book.orders.values()], entries: book.entries,
     reconciliation: reconcile(book)};
 }

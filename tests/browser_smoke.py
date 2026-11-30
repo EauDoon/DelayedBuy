@@ -948,6 +948,8 @@ def main():
         returns_browser(standalone_path, static_site)
         from merchant_stocktake_browser import run as stocktake_browser
         stocktake_browser(standalone_path, static_site)
+        from merchant_shortage_browser import run as shortage_browser
+        shortage_browser(standalone_path, static_site)
     return 0 if passed == len(run.cases) else 1
 
 

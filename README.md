@@ -1,4 +1,4 @@
-# DelayedBuy 2.3
+# DelayedBuy 2.4
 
 [Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to run a fictional shop in your browser. Receive stock, reserve a shopper’s basket through a cooling-off period, and match every unit and simulated SGD cent to a receipt. All prices, inventory and funds are local fixtures. Two shopper labels and one merchant share this browser’s database.
 
@@ -18,12 +18,25 @@ Use **Operations → Physical stocktake** to compare an actual count with the sh
 
 1. **Select each SKU’s count field before counting its units.** Include sellable stock held for shoppers. Exclude written-off units. A blank skips that SKU. Enter zero when the shelf has none. One count covers 1–12 distinct SKUs.
 2. Enter a note identifying the shelf or counting session, then **Review stocktake**. For each selected SKU the preview shows recorded on-hand stock, held units, observed count, variance and available stock after acceptance. Available stock equals the observed count minus held units.
-3. If the observed count falls below a live reservation, check the allocation and physically recount. The whole batch is blocked. If the stock history changes while counting, use **Recount** for that SKU and take a new observation. A delivery followed by an equal write-down still invalidates the original count. Movements on uncounted SKUs can proceed.
+3. If the observed count falls below a live reservation, the whole batch is blocked. Use **Open shortage desk** to review and explicitly report the exception. If the stock history changes while counting, use **Recount** for that SKU and take a new observation. A delivery followed by an equal write-down still invalidates the original count. Movements on uncounted SKUs can proceed.
 4. **Confirm stocktake** appends the selected observations together. A zero-variance row remains in the record. Receipts, held units, paid balances and refunds keep their values. In **Journal → Stocktake history**, inspect the note, simulated time, covered SKUs and variances. The screen shows the latest 25 sessions. The audit download contains the full journal.
 
 The browser acceptance starts from an actual V2.2 shop download. Six mugs minus three fulfilled plus one sellable return leave four mugs on hand. A second, damaged return went to write-off. Two of the four mugs are held. Observing three mugs records a variance of −1 and leaves one available; observing all three trays records zero variance. The money book stays at SGD 177 funded, with SGD 60 held, SGD 69 paid and SGD 48 refunded. Counting only one mug blocks the batch, including a valid tray row.
 
 Reproduce with `node --test tests/stocktake.test.mjs` and `python3 tests/merchant_stocktake_browser.py`. The browser check also tests concurrent operators, an unchanged visible quantity after two opposing movements, restart, and a fresh-profile recovery from the count-bearing audit.
+
+### Resolve a shortage against existing reservations
+
+**Operations → Shortage desk** is for a physical count below the quantity already held for shoppers. Version 2.3 rejected that stocktake but continued to allocate against the old book balance. Version 2.4 lets an operator record the discrepancy and pause the affected SKU. Selecting or previewing a count makes no change to the shop.
+
+1. Select the SKU, focus its count field before physically counting, and enter the observed sellable units and a reason. Choose **Review shortage**, read the affected receipts and deadlines, then **Confirm shortage**. If stock moved, **Start fresh count** clears the observation and captures the current stock revision.
+2. The shop now offers zero units of that SKU. A basket containing it cannot reserve or complete. Existing orders retain their original units, prices, cooling periods, expiry deadlines and demo funds. Separate goods can still reserve and complete. The original expiry rules still apply if the operator advances the clock.
+3. Review the active receipts, investigate missing goods, or receive replacements through **Adjust stock**. A shopper can cancel, and a merchant can explicitly release a selected reservation. Each is a separate receipt decision. Lower reservations, a delivery or an expiry leave the case open.
+4. Focus the count field and count again. When observed stock covers the remaining holds, enter the count and a resolution note, choose **Review resolution**, then **Confirm resolution**. This records the variance against the current book, closes the case and makes the remaining units available. Opening or closing the case moves zero cents. **Journal** shows the opening observation and the verified resolution linked by case ID.
+
+The packaged test restores a genuine 2.3 audit with three mugs on the books and two reserved. The operator counts one. Reporting the shortage preserves SGD 177 funded, including SGD 60 held, SGD 69 paid and SGD 48 refunded. A mixed mug-and-tray checkout fails as a whole. After two replacement units arrive, the books show five mugs and a physical recount finds three. Closing the case posts a −2 unit adjustment, keeps both held units and makes one available. The shopper can then complete the original order. A separate test lets the shopper choose cancellation and verifies that the SGD 60 refund occurs only on that decision.
+
+Run `node --test tests/shortage.test.mjs` and `python3 tests/merchant_shortage_browser.py`. These checks cover concurrent reports and resolutions, original expiry, exact retries, a fresh-profile recovery of an open case and reconciliation after closing.
 
 ### Return part of a completed sale
 
@@ -45,7 +58,7 @@ For a reproducible example, the V2.1 browser fixture contains three mugs at SGD 
 
 The entire append runs in one IndexedDB transaction. If another tab changes the shop, review the file again. Storage failures roll back the append. Older files and divergent histories cannot replace local decisions. If the original database is damaged, keep it intact and use a fresh browser profile with a prior export. A missing backup cannot reconstruct data lost with the browser profile.
 
-Version 2.3 reads genuine V2 and V3 merchant audits. Histories with neither returns nor stocktakes keep the original V2 format. A shop with returns and no stocktakes exports V3. Once a stocktake is recorded, the download uses `delayedbuy-merchant-audit/v4` and needs version 2.3 or later. The V4 file includes count evidence and the stock history used to review it. Refresh tabs running an older build before continuing with that journal.
+Version 2.4 reads V2, V3 and V4 merchant audits. Histories without new commands retain their original format. Returns use V3, physical stocktakes use V4, and the first shortage report upgrades the export to `delayedbuy-merchant-audit/v5`. Restoring V5 requires version 2.4 or later. The case history travels with the journal and an open case remains paused on recovery. Refresh tabs running an older build before continuing.
 
 Files stay on-device. Validation establishes internal consistency. A person can create a different, internally consistent fictional shop, so use a file you recognise. The input limit is 32 MiB. Recovery retains the existing 1,000-command capacity and clock rules. A full journal can be restored for inspection. The original V1 checkout and reservation records use their own stores.
 
@@ -74,7 +87,7 @@ Previously, a one-unit reservation and a separate funded checkout demonstrated d
 
 ### Migration and operating limits
 
-V2 uses a separate IndexedDB database, `delayedbuy.merchant.v2`. Refresh once if your browser still shows the V1 navigation. The original customer, merchant, reservation, capacity and report routes still read their own data. Existing v1.1 and v1.2 saves keep their original terms. A new V2 shop starts from the three fictional SKUs. Unsubmitted baskets are transient. The persisted journal supports 100 catalog items, 12 distinct lines per basket and 1,000 accepted commands. It reserves enough space to cancel open orders. At capacity, export the full journal for your records. A separate browser profile provides a fresh shop. Clearing site data also clears other demos on that origin.
+V2 uses a separate IndexedDB database, `delayedbuy.merchant.v2`. Refresh once if your browser still shows the V1 navigation. The original customer, merchant, reservation, capacity and report routes still read their own data. Existing v1.1 and v1.2 saves keep their original terms. A new V2 shop starts from the three fictional SKUs. Unsubmitted baskets are transient. The persisted journal supports 100 catalog items, 12 distinct lines per basket and 1,000 accepted commands. It reserves a decision slot for each open order and each shortage case so operators can release orders and close cases even near the limit. At that boundary, other activity can be blocked until an order or case closes. At capacity, export the full journal for your records. A separate browser profile provides a fresh shop. Clearing site data also clears other demos on that origin.
 
 ## Earlier rehearsals
 

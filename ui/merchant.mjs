@@ -39,29 +39,35 @@ function returnHistory(order) {
     ' · Net paid ' + money(order.netPaidCents) + '</p>' +
     table(['Return time', 'SKU', 'Units', 'Disposition', 'Reason', 'Refund'], rows) + '</div>';
 }
-function receipt(order, operator) {
+function allocation(item) {
+  return item.shortageCaseId ? '0 · paused<small>Book less held: ' + (item.onHand - item.reserved) + '</small>' : item.available;
+}
+function receipt(order, operator, catalog = []) {
   const open = order.status === 'cooling' || order.status === 'ready';
+  const paused = open && order.lines.filter(l => catalog.some(p => p.sku === l.sku && p.shortageCaseId)).map(l => l.sku);
+  const blocked = paused && paused.length > 0;
   const target = 'data-order="' + esc(order.id) + '"';
   const cancel = open ? action(operator ? 'Release reservation' : 'Cancel reservation', 'data-sb="cancel" ' + target) : '';
   const complete = !operator && open ? action('Complete purchase', 'data-sb="complete" ' + target +
-    (order.status === 'ready' ? '' : ' disabled'), true) : '';
+    (order.status === 'ready' && !blocked ? '' : ' disabled'), true) : '';
   return '<article class="sb-receipt" data-receipt="' + esc(order.id) + '"><div class="sb-receipt-head"><h3>Shopper ' + esc(order.shopper) +
     ' · ' + money(order.totalCents) + '</h3><strong>' + esc(statuses[order.status]) + '</strong></div><p class="sb-ref">Receipt ' +
     esc(order.id) + '</p><p>' + lineSummary(order.lines) + '</p><dl class="sb-dates"><div><dt>Reserved</dt><dd>' +
     stamp(order.createdAt) + '</dd></div><div><dt>Ready</dt><dd>' + stamp(order.readyAt) + '</dd></div><div><dt>Expires</dt><dd>' +
-    stamp(order.expiresAt) + '</dd></div></dl>' + (open ? '<div class="sb-buttons">' + complete + cancel + '</div>' :
+    stamp(order.expiresAt) + '</dd></div></dl>' + (blocked ? '<p>Completion paused for shortage on ' + esc(paused.join(', ')) +
+      '. Your original expiry and cancellation option still apply.</p>' : '') + (open ? '<div class="sb-buttons">' + complete + cancel + '</div>' :
       '<p>Closed ' + stamp(order.closedAt) + ' by ' + esc(order.closedBy) + '.</p>') + returnHistory(order) + '</article>';
 }
 function shop(view, shopper, cooling, basket, quote) {
-  const catalog = view.catalog.map(p => [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.available,
+  const catalog = view.catalog.map(p => [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), allocation(p),
     '<input id="sb-qty-' + esc(p.sku) + '" data-quantity="' + esc(p.sku) + '" aria-label="Quantity for ' + esc(p.name) +
     '" type="number" min="0" max="99" step="1" value="' + esc(basket.get(p.sku) || 0) + '">']);
   const orders = view.orders.filter(o => o.shopper === shopper).reverse();
   return '<section class="panel"><h2>Shop the catalog</h2><form id="sb-basket"><div class="sb-fields"><label>Shopper <select id="sb-shopper">' +
     options([['A', 'Shopper A'], ['B', 'Shopper B']], shopper) + '</select></label><label>Cooling-off period <select id="sb-hours">' +
-    hoursOptions(cooling) + '</select></label></div>' + table(['Item', 'Unit price', 'Available', 'Quantity'], catalog) +
+    hoursOptions(cooling) + '</select></label></div>' + table(['Item', 'Unit price', 'Allocatable', 'Quantity'], catalog) +
     submit('Review basket') + '</form><div id="sb-quote">' + quoteHtml(quote) + '</div></section><section class="panel" id="sb-receipts"><h2>Receipts for Shopper ' +
-    esc(shopper) + '</h2>' + (orders.length ? orders.map(o => receipt(o, false)).join('') : '<p>No reservations yet.</p>') + '</section>';
+    esc(shopper) + '</h2>' + (orders.length ? orders.map(o => receipt(o, false, view.catalog)).join('') : '<p>No reservations yet.</p>') + '</section>';
 }
 function quoteHtml(quote) {
   if (!quote) return '';
@@ -140,7 +146,8 @@ function stocktakeDesk(view, draft) {
     '<form id="sb-stocktake-form">' + table(['Item', 'Book on hand', 'Held', 'Physical count'], counts) +
     '<div class="sb-fields"><label>Count note <input id="sb-stocktake-note" maxlength="80" required value="' +
     esc(draft.note) + '" placeholder="e.g. Closing shelf count"></label>' + submit('Review stocktake') +
-    '</div></form><div id="sb-stocktake-preview" tabindex="-1">' + (preview ?
+    '</div></form>' + (draft.shortSku ? '<p id="sb-count-exception">' + esc(draft.shortSku) + ' requires a shortage review. ' +
+    action('Open shortage desk', 'data-sb="open-shortage-desk"') + '</p>' : '') + '<div id="sb-stocktake-preview" tabindex="-1">' + (preview ?
     '<div class="sb-quote"><h3>Review stocktake</h3><p>' + preview.rows.length + ' of ' + view.catalog.length + ' catalog SKUs selected. ' +
     'Confirm to post the observed counts together. Money balances stay the same.</p>' + stocktakeTable(preview.rows) +
     '<p>Count note · ' + esc(preview.command.reason) + '</p><div class="sb-buttons">' +
@@ -162,11 +169,69 @@ function stocktakeHistory(view) {
       '</p><p class="sb-ref">Stocktake ' + esc(rows[0].requestId) + '</p>' + stocktakeTable(rows) + '</article>').join('') :
     '<p>No stocktakes recorded.</p>') + '</section>';
 }
-function operations(view, draft, reviewed, stocktake) {
+function affectedReceipts(view, sku) {
+  const rows = [];
+  for (const order of view.orders) {
+    if (order.status !== 'ready' && order.status !== 'cooling') continue;
+    const line = order.lines.find(l => l.sku === sku);
+    if (line) rows.push([esc(order.id), esc(order.shopper), line.quantity, esc(statuses[order.status]), stamp(order.expiresAt)]);
+  }
+  return rows.length ? table(['Receipt', 'Shopper', 'Units held', 'Status', 'Original expiry'], rows) : '<p>No open receipts for this SKU.</p>';
+}
+function caseReview(view, item, draft) {
+  const command = draft.preview;
+  if (!command) return '';
+  const resolving = command.type === 'resolveShortage';
+  return '<div class="sb-quote"><h3>' + (resolving ? 'Review resolution' : 'Review shortage report') + '</h3><p>' +
+    esc(item.sku) + ' · Counted ' + command.counted + ' sellable units, with ' + item.reserved + ' held and ' + item.onHand + ' on the books.</p><p>' +
+    (resolving ? 'Set book stock to the verified count and resume allocations with ' + (command.counted - item.reserved) +
+      ' units available. Eligible receipts can complete again.' :
+      'Pause new allocations of this SKU and completion of baskets containing it. Held units, book stock and original receipt deadlines stay in place.') +
+    ' No demo funds move.</p><p>Reason · ' + esc(command.reason) + '</p>' + affectedReceipts(view, item.sku) + '<div class="sb-buttons">' +
+    action(resolving ? 'Confirm resolution' : 'Confirm shortage', 'id="sb-shortage-confirm" data-sb="confirm-case"', true) +
+    action('Cancel case preview', 'data-sb="cancel-case"') + '</div></div>';
+}
+function shortageDesk(view, draft) {
+  const item = view.catalog.find(p => p.sku === draft.sku) ?? view.catalog[0];
+  const revision = stockRevisions(view).get(item.sku) || 0;
+  const stale = draft.expectedSeq != null && draft.expectedSeq !== revision;
+  const open = view.entries.filter(p => p.kind === 'shortage opened' &&
+    view.catalog.some(i => i.sku === p.sku && i.shortageCaseId === p.caseId));
+  return '<section id="sb-shortages" class="panel"><h2>Shortage desk</h2><div id="sb-shortage-active"><h3>Active cases</h3>' +
+    (open.length ? open.map(e => '<article class="sb-receipt"><h4>' + esc(e.sku) + ' · Allocations paused</h4><p class="sb-ref">Case ' +
+      esc(e.caseId) + ' · Reported ' + stamp(e.at) + '</p><p>Observed ' + e.counted + ' against ' + e.reservedAtCount +
+      ' held and ' + e.recorded + ' book units. ' + esc(e.reason) + '</p>' + affectedReceipts(view, e.sku) +
+      '<p>Original deadlines continue. The shopper can cancel or the operator can release an open reservation.</p></article>').join('') :
+      '<p>No open shortages.</p>') + '</div><form id="sb-shortage-form"><h3>Report or resolve a count</h3>' +
+    '<p>Choose the SKU and focus the count field before counting sellable stock, including held units. For an open case, record any new delivery in Adjust stock, then recount.</p>' +
+    '<div class="sb-fields"><label>Case SKU <select id="sb-shortage-sku">' + options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]), item.sku) +
+    '</select></label><label>Observed sellable units <input id="sb-shortage-count" data-seq="' + revision + '" type="number" required min="0" max="100000" step="1" value="' +
+    esc(draft.count) + '"></label><label>Case reason <input id="sb-shortage-reason" required maxlength="80" value="' + esc(draft.reason) +
+    '"></label>' + submit(item.shortageCaseId ? 'Review resolution' : 'Review shortage') + '</div>' +
+    '<p>Book on hand ' + item.onHand + ' · Held ' + item.reserved + ' · Allocatable ' + item.available + '.</p>' +
+    (stale ? '<p>This SKU changed during the count. Start a fresh physical observation.</p>' : '') +
+    action('Start fresh count', 'id="sb-shortage-recount" data-sb="fresh-case-count"') +
+    '</form><div id="sb-shortage-preview" tabindex="-1">' + caseReview(view, item, draft) + '</div></section>';
+}
+function shortageHistory(view) {
+  const cases = new Map();
+  for (const e of view.entries) {
+    if (e.kind === 'shortage opened') cases.set(e.caseId, { opened: e });
+    if (e.kind === 'shortage resolved') cases.get(e.caseId).closed = e;
+  }
+  const recent = [...cases.values()].reverse().slice(0, 25);
+  return '<section class="panel" id="sb-shortage-history"><h2>Shortage case history</h2>' + (recent.length ?
+    '<p>Latest ' + recent.length + ' of ' + cases.size + ' cases.</p>' + recent.map(({ opened, closed }) =>
+      '<article class="sb-receipt"><h3>' + esc(opened.sku) + ' · ' + (closed ? 'Resolved' : 'Open') + '</h3><p class="sb-ref">Case ' +
+      esc(opened.caseId) + '</p>' + table(['Action', 'Time', 'Book before', 'Held', 'Observed', 'Book movement', 'Reason'],
+        (closed ? [opened, closed] : [opened]).map(e => [esc(e.kind), stamp(e.at), e.recorded, e.reservedAtCount, e.counted,
+          e.deltaOnHand, esc(e.reason)])) + '</article>').join('') : '<p>No cases recorded.</p>') + '</section>';
+}
+function operations(view, draft, reviewed, stocktake, shortage) {
   const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
   const priceInput = ' type="number" min="0.01" max="100000" step="0.01" required';
-  const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Available', 'Gross sold', 'Returned', 'Restocked', 'Written off'], view.catalog.map(p =>
-    [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.onHand, p.reserved, p.available, p.sold, p.returned || 0, p.restocked || 0, p.writtenOff || 0]));
+  const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Allocatable', 'Gross sold', 'Returned', 'Restocked', 'Written off'], view.catalog.map(p =>
+    [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.onHand, p.reserved, allocation(p), p.sold, p.returned || 0, p.restocked || 0, p.writtenOff || 0]));
   const open = view.orders.filter(o => o.status === 'cooling' || o.status === 'ready').sort((a,b) => a.expiresAt - b.expiresAt);
   return '<section class="panel"><h2>Inventory</h2>' + stock + '<div class="sb-grids"><form id="sb-stock"><h3>Adjust stock</h3>' +
     '<label>Item <select id="sb-stock-sku">' + skuOptions + '</select></label><label>Units received (+) or written off (−) <input id="sb-stock-delta" type="number" min="-1000" max="1000" step="1" required></label>' +
@@ -175,8 +240,8 @@ function operations(view, draft, reviewed, stocktake) {
     '<label>New unit price (SGD) <input id="sb-price"' + priceInput + '></label><p>Reserved baskets keep their original prices.</p>' + submit('Update price') +
     '</form><form id="sb-list"><h3>List a new item</h3><label>SKU <input id="sb-new-sku" maxlength="24" required placeholder="e.g. VASE"></label>' +
     '<label>Item name <input id="sb-new-name" maxlength="80" required></label><label>Unit price (SGD) <input id="sb-new-price"' + priceInput + '></label>' +
-    submit('List item') + '</form></div></section>' + stocktakeDesk(view, stocktake) + '<section class="panel" id="sb-queue"><h2>Open reservations</h2><p>Earliest expiry first. Releasing a reservation returns its stock and demo funds.</p>' +
-    (open.length ? open.map(o => receipt(o, true)).join('') : '<p>Queue empty.</p>') + '</section>' +
+    submit('List item') + '</form></div></section>' + stocktakeDesk(view, stocktake) + shortageDesk(view, shortage) + '<section class="panel" id="sb-queue"><h2>Open reservations</h2><p>Earliest expiry first. Releasing a reservation returns its stock and demo funds.</p>' +
+    (open.length ? open.map(o => receipt(o, true, view.catalog)).join('') : '<p>Queue empty.</p>') + '</section>' +
     '<section class="panel" id="sb-returns">' + returnDesk(view, draft, reviewed) + '</section>' +
     '<section class="panel"><h2>Simulation clock</h2><p>Time moves only when you advance it. All shoppers share this clock.</p>' +
     '<form id="sb-clock" class="sb-fields"><label>Advance by <select id="sb-advance">' + hoursOptions(1) + '</select></label>' + submit('Advance clock') + '</form></section>';
@@ -222,7 +287,7 @@ function journal(view, recovery) {
     '</strong> · ' + view.catalog.length + ' items, ' + view.orders.length + ' receipts, ' + view.entries.length +
     ' postings.</p><dl class="sb-totals">' + totals + '</dl><p>Funded equals held plus net paid plus refunded. Refunds include reservation releases and sale returns. Gross sold units include later returns.</p>' +
     rec.issues.map(i => '<p>' + esc(i) + '</p>').join('') + action('Download audit JSON', 'data-sb="export"') +
-    '</section>' + recoveryPanel(recovery) + stocktakeHistory(view) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
+    '</section>' + recoveryPanel(recovery) + stocktakeHistory(view) + shortageHistory(view) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
     ' inventory and money postings. The download covers the entire journal.</p>' +
     table(['Entry', 'Time', 'Movement', 'Receipt', 'SKU', 'On-hand Δ', 'Reserved Δ', 'Funded Δ', 'Held Δ', 'Paid Δ', 'Refunded Δ'], entries) +
     '</section><section class="panel"><h2>Accepted commands</h2><p>Showing the latest ' + commands.length + ' of ' +
@@ -272,8 +337,21 @@ export function mountMerchant(main) {
   let reviewedReturn;
   const stocktake = { counts: new Map(), note: '', reviewed: null };
   let countEpoch = 0;
+  const shortage = { sku: null, expectedSeq: null, count: '', reason: '', preview: null };
+  let caseEpoch = 0;
+  function cancelCaseReview() {
+    caseEpoch++;
+    shortage.preview = null;
+    by('sb-shortage-preview')?.replaceChildren();
+  }
+  function resetCaseCount(sku) {
+    cancelCaseReview();
+    Object.assign(shortage, { sku, expectedSeq: null, count: '', reason: '' });
+  }
   function cancelCountReview() {
     countEpoch++;
+    by('sb-count-exception')?.remove();
+    stocktake.shortSku = null;
     stocktake.reviewed = null;
     by('sb-stocktake-preview')?.replaceChildren();
   }
@@ -300,7 +378,15 @@ export function mountMerchant(main) {
     const focus = document.activeElement;
     const focusedId = content.contains(focus) ? focus.id : '';
     const saved = preserveFields && desk === 'Operations' ?
-      [...content.querySelectorAll('input,select')].filter(el => !el.closest('#sb-returns,#sb-stocktake')).map(el => [el.id, el.value]) : [];
+      [...content.querySelectorAll('input,select')].filter(el => !el.closest('#sb-returns,#sb-stocktake,#sb-shortages')).map(el => [el.id, el.value]) : [];
+    if (shortage.preview && shortage.expectedSeq !== (stockRevisions(view).get(shortage.sku) || 0)) {
+      cancelCaseReview();
+      showMessage('This SKU changed. Start a fresh count before reviewing the case.');
+    }
+    if (quote && quote.lines.some(l => view.catalog.some(p => p.sku === l.sku && p.shortageCaseId))) {
+      quote = null;
+      showMessage('A basket item has an open shortage. Review the catalog before reserving.');
+    }
     if (stocktake.reviewed) {
       const revisions = stockRevisions(view);
       const stale = stocktake.reviewed.command.lines.find(line => (revisions.get(line.sku) || 0) !== line.expectedSeq);
@@ -312,7 +398,8 @@ export function mountMerchant(main) {
     by('sb-now').textContent = stamp(view.now);
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
     content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote) :
-      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake) : journal(view, recovery);
+      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage) : journal(view, recovery);
+    if (by('sb-shortage-sku')) shortage.sku = by('sb-shortage-sku').value;
     if (by('sb-return-order')) {
       returnDraft.orderId = by('sb-return-order').value;
       returnDraft.sku = by('sb-return-sku').value;
@@ -321,6 +408,7 @@ export function mountMerchant(main) {
     if (focusedId) by(focusedId)?.focus({ preventScroll: true });
   }
   function unavailable(error) {
+    cancelCaseReview();
     cancelCountReview();
     reviewedReturn = undefined;
     discardPreview();
@@ -429,6 +517,7 @@ export function mountMerchant(main) {
   function review() {
     const lines = view.catalog.filter(p => Number(baskets[shopper].get(p.sku)) > 0).map(p => {
       const quantity = Number(baskets[shopper].get(p.sku));
+      if (p.shortageCaseId) throw new Error(p.sku + ' has an open shortage. Remove it before reserving the basket.');
       if (quantity > p.available) throw new Error('Only ' + p.available + ' units of ' + p.name + ' are available.');
       return { sku: p.sku, name: p.name, quantity, priceCents: p.priceCents };
     });
@@ -470,6 +559,14 @@ export function mountMerchant(main) {
         if ((revisions.get(sku) || 0) !== observation.expectedSeq)
           throw new Error(sku + ' changed. Recount this SKU before reviewing.');
       }
+      for (const [sku, observation] of selected) {
+        const item = view.catalog.find(p => p.sku === sku);
+        if (item && (item.shortageCaseId || Number(observation.value) < item.reserved)) {
+          stocktake.shortSku = sku;
+          throw new Error(sku + (item.shortageCaseId ? ' has an open shortage.' : ' was counted below reserved units.') +
+            ' Use the shortage desk to review this observation.');
+        }
+      }
       const rows = stocktakeReview(view, selected.map(([sku, observation]) => ({ sku, counted: Number(observation.value) })));
       const lines = rows.map(({ sku, counted, expectedSeq }) => ({ sku, counted, expectedSeq }));
       stocktake.reviewed = { rows, command: { type: 'stocktake', requestId: newRequestId(), reason, lines } };
@@ -483,6 +580,36 @@ export function mountMerchant(main) {
     }
   }
 
+  async function reviewCase() {
+    cancelCaseReview();
+    const ticket = caseEpoch;
+    try {
+      const current = await readMerchant();
+      if (!active || busy || desk !== 'Operations' || ticket !== caseEpoch) return;
+      view = current;
+      const item = view.catalog.find(p => p.sku === shortage.sku);
+      if (!item || shortage.expectedSeq !== (stockRevisions(view).get(item.sku) || 0))
+        throw new Error('This SKU changed. Start a fresh count before reviewing the case.');
+      const counted = Number(shortage.count);
+      if (!shortage.count || !Number.isInteger(counted) || counted < 0 || counted > 100000)
+        throw new Error('Enter the observed sellable quantity between 0 and 100,000.');
+      const reason = shortage.reason.trim();
+      if (!reason) throw new Error('Enter a reason for this observation.');
+      const caseId = item.shortageCaseId;
+      if (caseId && counted < item.reserved) throw new Error('This count is below held units. The shortage remains open.');
+      if (!caseId && counted >= item.reserved) throw new Error('Use a stocktake for a count that covers all held units.');
+      shortage.preview = { type: caseId ? 'resolveShortage' : 'shortage', requestId: newRequestId(), sku: item.sku,
+        counted, expectedSeq: shortage.expectedSeq, reason, ...(caseId ? { caseId } : {}) };
+      draw(true);
+      by('sb-shortage-preview').focus();
+      showMessage('Review the physical observation and its effect before confirming.');
+    } catch (error) {
+      if (!active || desk !== 'Operations' || ticket !== caseEpoch) return;
+      draw(true);
+      showMessage(error.message || 'The case could not be reviewed.');
+    }
+  }
+
   function clearReturnReview() {
     reviewedReturn = undefined;
     by('sb-return-preview')?.replaceChildren();
@@ -493,10 +620,20 @@ export function mountMerchant(main) {
     showMessage('');
   }
   shell.addEventListener('focusin', event => {
+    if (event.target.id === 'sb-shortage-count' && shortage.expectedSeq == null)
+      shortage.expectedSeq = Number(event.target.dataset.seq);
     if (event.target.hasAttribute('data-count-sku')) observeCount(event.target);
   });
   shell.addEventListener('input', event => {
-    if (event.target.closest('#sb-stocktake-form')) {
+    if (event.target.closest('#sb-shortage-form')) {
+      cancelCaseReview();
+      showMessage('');
+      if (event.target.id === 'sb-shortage-reason') shortage.reason = event.target.value;
+      else if (event.target.id === 'sb-shortage-count') {
+        shortage.expectedSeq ??= Number(event.target.dataset.seq);
+        shortage.count = event.target.value;
+      }
+    } else if (event.target.closest('#sb-stocktake-form')) {
       cancelCountReview();
       showMessage('');
       if (event.target.id === 'sb-stocktake-note') stocktake.note = event.target.value;
@@ -513,7 +650,13 @@ export function mountMerchant(main) {
   });
   shell.addEventListener('change', event => {
     const { id, value } = event.target;
-    if (id === 'sb-return-order' || id === 'sb-return-sku') {
+    if (id === 'sb-shortage-sku') {
+      if (shortage.sku === value) return;
+      resetCaseCount(value);
+      shortage.expectedSeq = stockRevisions(view).get(value) || 0;
+      draw(true);
+      by('sb-shortage-count').focus();
+    } else if (id === 'sb-return-order' || id === 'sb-return-sku') {
       clearReturnReview();
       returnDraft.orderId = by('sb-return-order').value;
       returnDraft.sku = id === 'sb-return-sku' ? value : '';
@@ -540,6 +683,7 @@ export function mountMerchant(main) {
     const button = event.target.closest('button');
     if (!button || button.disabled || busy || !view) return;
     if (button.dataset.desk) {
+      cancelCaseReview();
       cancelCountReview();
       clearReturnReview();
       discardPreview();
@@ -549,7 +693,28 @@ export function mountMerchant(main) {
       return;
     }
     const kind = button.dataset.sb;
-    if (button.dataset.recount) {
+    if (kind === 'open-shortage-desk' && stocktake.shortSku) {
+      const sku = stocktake.shortSku;
+      const observed = stocktake.counts.get(sku);
+      resetCaseCount(sku);
+      Object.assign(shortage, { expectedSeq: observed.expectedSeq, count: observed.value, reason: stocktake.note });
+      draw(true);
+      by('sb-shortage-count').focus();
+    } else if (kind === 'fresh-case-count') {
+      resetCaseCount(shortage.sku);
+      draw(true);
+      by('sb-shortage-count').focus();
+      showMessage('Recount the sellable units now, then enter your observation.');
+    } else if (kind === 'cancel-case') {
+      cancelCaseReview();
+      by('sb-shortage-reason').focus();
+      showMessage('Case preview cancelled.');
+    } else if (kind === 'confirm-case' && shortage.preview) {
+      const command = shortage.preview;
+      cancelCaseReview();
+      writeChange(() => changeMerchant(command), command.type === 'shortage' ? 'Shortage reported.' : 'Shortage resolved.',
+        () => { resetCaseCount(command.sku); stocktake.shortSku = null; });
+    } else if (button.dataset.recount) {
       cancelCountReview();
       const sku = button.dataset.recount;
       stocktake.counts.delete(sku);
@@ -612,6 +777,7 @@ export function mountMerchant(main) {
         case 'sb-basket': review(); break;
         case 'sb-return-form': reviewReturn(); break;
         case 'sb-stocktake-form': reviewStocktake(); break;
+        case 'sb-shortage-form': reviewCase(); break;
         case 'sb-stock':
           commit({ ...req, type: 'stock', sku: value('sb-stock-sku'), delta: Number(value('sb-stock-delta')), reason: value('sb-stock-reason').trim() },
             'Stock movement recorded.');
