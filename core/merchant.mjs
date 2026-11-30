@@ -15,6 +15,7 @@ const FIELDS = {
   checkout: ['shopper', 'lines', 'coolingHours', 'quotedAt'],
   complete: ['orderId', 'actor'],
   cancel: ['orderId', 'actor'],
+  return: ['orderId', 'actor', 'sku', 'quantity', 'expectedReturned', 'disposition', 'reason'],
   advance: ['hours'],
 };
 
@@ -65,6 +66,13 @@ function command(input) {
   if ('orderId' in c) {
     check(validId(c.orderId), 'Invalid order ID.');
     check(['A', 'B', 'merchant'].includes(c.actor), 'Choose a valid acting shopper or merchant.');
+  }
+  if (c.type === 'return') {
+    check(c.actor === 'merchant', 'Only the simulated merchant may record a post-sale return.');
+    check(integer(c.quantity, 1, 99), 'Return a positive whole quantity of up to 99 units.');
+    check(integer(c.expectedReturned, 0, 99), 'Invalid previously returned quantity.');
+    check(['restock', 'write-off'].includes(c.disposition), 'Choose restock or write-off.');
+    check(label(c.reason), 'Give a return reason of 1 to 80 characters.');
   }
   if (c.type === 'advance') check([1, 24, 48].includes(c.hours), 'Advance the simulation by 1, 24 or 48 hours.');
   return c;
@@ -138,6 +146,35 @@ function close(book, order, status, actor, at) {
   book.openOrders.delete(order);
 }
 
+function returnLine(book, c) {
+  const order = book.orders.get(c.orderId);
+  check(order?.status === 'completed', 'Only a completed sale can be returned.');
+  const line = order.lines.find(row => row.sku === c.sku);
+  check(line, 'This SKU is not on the completed receipt.');
+  const previous = line.returnedQuantity ?? 0;
+  check(c.expectedReturned === previous, 'The receipt changed. Review the remaining quantity again.');
+  check(c.quantity <= line.quantity - previous, 'The return exceeds the units remaining on this receipt.');
+  const item = findProduct(book, c.sku);
+  const restocked = c.disposition === 'restock' ? c.quantity : 0;
+  const writtenOff = c.quantity - restocked;
+  check(item.onHand + restocked <= 100_000, 'Restocking would exceed the stock limit.');
+
+  const refundCents = c.quantity * line.priceCents;
+  line.returnedQuantity = previous + c.quantity;
+  line.restockedQuantity = (line.restockedQuantity ?? 0) + restocked;
+  line.writtenOffQuantity = (line.writtenOffQuantity ?? 0) + writtenOff;
+  item.onHand += restocked;
+  item.returned = (item.returned ?? 0) + c.quantity;
+  item.restocked = (item.restocked ?? 0) + restocked;
+  item.writtenOff = (item.writtenOff ?? 0) + writtenOff;
+  order.returnedCents = (order.returnedCents ?? 0) + refundCents;
+  order.netPaidCents = order.totalCents - order.returnedCents;
+  const {requestId, sku, quantity, disposition, reason} = c;
+  (order.returns ??= []).push({requestId, at: book.now, sku, quantity, disposition, reason, refundCents});
+  post(book, 'sale return', {orderId: order.id, sku, quantity, disposition, reason,
+    deltaOnHand: restocked, paidCents: -refundCents, refundedCents: refundCents});
+}
+
 function apply(book, c) {
   book.requestId = c.requestId;
   switch (c.type) {
@@ -159,6 +196,9 @@ function apply(book, c) {
     }
     case 'checkout':
       checkout(book, c);
+      break;
+    case 'return':
+      returnLine(book, c);
       break;
     case 'complete':
     case 'cancel': {
@@ -218,6 +258,7 @@ function reconcile(book) {
   const issues = [];
   const stock = new Map();
   const money = new Map();
+  const returnLines = new Map();
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
   for (const p of book.entries) {
     if (p.sku) {
@@ -225,6 +266,18 @@ function reconcile(book) {
       balance.onHand += p.deltaOnHand;
       balance.reserved += p.deltaReserved;
       if (p.kind === 'fulfil') balance.sold -= p.deltaOnHand;
+      if (p.kind === 'sale return') {
+        const lines = returnLines.get(p.orderId) ?? new Map();
+        const sums = lines.get(p.sku) ?? {quantity: 0, restocked: 0, writtenOff: 0, refundedCents: 0};
+        sums.quantity += p.quantity;
+        if (p.disposition === 'restock') sums.restocked += p.quantity;
+        else sums.writtenOff += p.quantity;
+        sums.refundedCents += p.refundedCents;
+        lines.set(p.sku, sums);
+        returnLines.set(p.orderId, lines);
+        if (p.paidCents !== -p.refundedCents || p.deltaOnHand !== (p.disposition === 'restock' ? p.quantity : 0))
+          issues.push('Return posting mismatch for ' + p.requestId);
+      }
       stock.set(p.sku, balance);
     }
     if (p.orderId) {
@@ -240,8 +293,22 @@ function reconcile(book) {
   for (const order of book.orders.values()) {
     const active = book.openOrders.has(order);
     const sold = order.status === 'completed';
+    let returnedCents = 0;
     for (const line of order.lines) {
-      const a = allocations.get(line.sku) ?? {reserved: 0, sold: 0};
+      const a = allocations.get(line.sku) ?? {reserved: 0, sold: 0, returned: 0, restocked: 0, writtenOff: 0};
+      const returned = line.returnedQuantity ?? 0;
+      const restocked = line.restockedQuantity ?? 0;
+      const writtenOff = line.writtenOffQuantity ?? 0;
+      const refund = returned * line.priceCents;
+      const posting = returnLines.get(order.id)?.get(line.sku);
+      if (returned > line.quantity || returned !== restocked + writtenOff ||
+        returned !== (posting?.quantity ?? 0) || restocked !== (posting?.restocked ?? 0) ||
+        writtenOff !== (posting?.writtenOff ?? 0) || refund !== (posting?.refundedCents ?? 0))
+        issues.push('Return mismatch for ' + order.id + ' / ' + line.sku);
+      returnedCents += refund;
+      a.returned += returned;
+      a.restocked += restocked;
+      a.writtenOff += writtenOff;
       if (active) a.reserved += line.quantity;
       if (sold) a.sold += line.quantity;
       allocations.set(line.sku, a);
@@ -249,13 +316,17 @@ function reconcile(book) {
     const actual = money.get(order.id);
     const total = order.totalCents;
     if (!actual || actual.fundedCents !== total || actual.heldCents !== (active ? total : 0) ||
-      actual.paidCents !== (sold ? total : 0) || actual.refundedCents !== (!active && !sold ? total : 0))
+      actual.paidCents !== (sold ? total - returnedCents : 0) ||
+      actual.refundedCents !== (!active && !sold ? total : returnedCents) ||
+      returnedCents !== (order.returnedCents ?? 0) ||
+      (returnedCents > 0 && order.netPaidCents !== total - returnedCents))
       issues.push('Money mismatch for ' + order.id);
   }
   for (const item of book.catalog.values()) {
     const movements = stock.get(item.sku);
     const a = allocations.get(item.sku);
     if (['onHand','reserved','sold'].some(k => (movements?.[k] ?? 0) !== item[k]) ||
+      ['returned', 'restocked', 'writtenOff'].some(k => (item[k] ?? 0) !== (a?.[k] ?? 0)) ||
       item.reserved !== (a?.reserved ?? 0) || item.sold !== (a?.sold ?? 0) || item.onHand < item.reserved)
       issues.push('Inventory mismatch for ' + item.sku);
   }

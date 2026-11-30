@@ -944,6 +944,8 @@ def main():
         merchant_browser(standalone_path, static_site)
         from merchant_recovery_browser import run as recovery_browser
         recovery_browser(standalone_path, static_site)
+        from merchant_returns_browser import run as returns_browser
+        returns_browser(standalone_path, static_site)
     return 0 if passed == len(run.cases) else 1
 
 

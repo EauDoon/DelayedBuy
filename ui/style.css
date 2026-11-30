@@ -2263,3 +2263,9 @@ dialog::backdrop {
   .sb-desks .btn { padding: .55rem .75rem; }
   .sb-workspace .panel { padding: 1rem; }
 }
+
+#sb-returns .sb-fields label { min-width: 0; max-width: 100%; grid-template-columns: minmax(0,1fr); }
+#sb-return-form select { min-width: 0; width: 100%; }
+#sb-return-form > p, .sb-return-history { margin-top: 1rem; }
+#sb-return-preview { overflow-wrap: anywhere; }
+#sb-return-preview:empty { display: none; }

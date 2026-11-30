@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {merchantState, merchantApply, merchantView} from '../core/merchant.mjs';
 import {merchantBackupByteLimit, buildMerchantAudit, readMerchantBackup, recoveryPlan} from '../core/recovery.mjs';
@@ -109,4 +110,25 @@ test('restores a full 1,000-command V2 export with 12-line receipts and maximum-
   assert.ok(size > 16 * 1024 * 1024 && size < merchantBackupByteLimit());
   assert.deepEqual(readMerchantBackup(text), state);
   t.diagnostic(size + ' bytes, ' + old.orders.length + ' receipts, ' + old.entries.length + ' postings');
+});
+
+test('a genuine 2.1 standalone download keeps its V2 projections and return-bearing audits use V3', () => {
+  // Captured through Download audit JSON on public main 30e1162, before the return feature.
+  const file = readFileSync(new URL('./fixtures/merchant-audit-v2.1.json', import.meta.url), 'utf8');
+  const old = JSON.parse(file);
+  const recovered = readMerchantBackup(file);
+  const oldView = merchantView(recovered);
+  assert.deepEqual(buildMerchantAudit({...oldView, journal: recovered}), old);
+  const receipt = oldView.orders[0];
+  const returned = merchantApply(recovered, {type:'return',requestId:'first-return',orderId:receipt.id,actor:'merchant',
+    sku:'MUG',quantity:1,expectedReturned:0,disposition:'write-off',reason:'Cracked handle'});
+  const next = buildMerchantAudit({...merchantView(returned), journal:returned});
+  assert.equal(next.schema, 'delayedbuy-merchant-audit/v3');
+  assert.equal(next.reconciliation.refundedCents, 2400);
+  assert.equal(next.reconciliation.paidCents, 9300);
+  assert.deepEqual(readMerchantBackup(JSON.stringify(next)), returned);
+  assert.throws(() => readMerchantBackup(JSON.stringify({...next, schema:old.schema})), /schema/i);
+  assert.throws(() => readMerchantBackup(JSON.stringify({...old, schema:next.schema})), /schema/i);
+  next.orders[0].returnedCents++;
+  assert.throws(() => readMerchantBackup(JSON.stringify(next)), /orders/);
 });

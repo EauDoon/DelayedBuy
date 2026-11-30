@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0 · 30 November 2026
+
+Operators can record partial returns against a completed sale. Each return refunds the receipt’s locked unit price and records how many units went back into stock or were written off. The sale, return reason, inventory movement and net payment remain traceable by receipt and SKU. Repeated confirmations and competing tabs cannot refund the same units twice.
+
+Histories with returns export V3 audits. Existing V2 saves and downloads still replay at their original terms, including completed sales that can now receive returns. A browser regression starts from a genuine 2.1 download, restores a return-bearing shop in another profile and verifies the remaining refundable quantity.
+
 ## 2.1.0 · 30 November 2026
 
 Merchant audits downloaded by V2.0 and V2.1 can now restore an empty browser shop or extend an exact prefix of its saved journal. The Journal desk validates the report against replayed commands and previews the resulting balances, receipts and deadlines before confirmation. All missing commands commit together. Identical files require zero writes. Older files, divergent histories and damaged reports preserve the current shop.
