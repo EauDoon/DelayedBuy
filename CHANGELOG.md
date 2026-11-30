@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 · 30 November 2026
+
+The Operations desk records physical counts for up to 12 selected SKUs against the stock book. Each row preserves what the operator counted, the previous book quantity and held allocation, the accepted variance and the reason. A stale or below-allocation row blocks the batch. Equal counts remain visible in the audit. Stocktake postings carry zero money movement.
+
+Version 2.3 reads the earlier V2 and V3 audit formats. Count-bearing shops use V4 for portable recovery. Previous releases could record signed stock adjustments and post-sale returns. They had no record of a physical count and no per-SKU check tying an adjustment to the observation.
+
 ## 2.2.0 · 30 November 2026
 
 Operators can record partial returns against a completed sale. Each return refunds the receipt’s locked unit price and records how many units went back into stock or were written off. The sale, return reason, inventory movement and net payment remain traceable by receipt and SKU. Repeated confirmations and competing tabs cannot refund the same units twice.

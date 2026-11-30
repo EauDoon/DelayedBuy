@@ -12,6 +12,7 @@ const FIELDS = {
   list: ['sku', 'name', 'priceCents'],
   price: ['sku', 'priceCents'],
   stock: ['sku', 'delta', 'reason'],
+  stocktake: ['reason', 'lines'],
   checkout: ['shopper', 'lines', 'coolingHours', 'quotedAt'],
   complete: ['orderId', 'actor'],
   cancel: ['orderId', 'actor'],
@@ -48,6 +49,10 @@ function command(input) {
     check(integer(c.delta, -1000, 1000) && c.delta !== 0, 'Use a nonzero stock movement of up to 1,000 units.');
     check(label(c.reason), 'Give a stock movement reason of 1 to 80 characters.');
   }
+  if (c.type === 'stocktake') {
+    check(label(c.reason), 'Give a stocktake reason of 1 to 80 characters.');
+    c.lines = countLines(c.lines, true);
+  }
   if (c.type === 'checkout') {
     check(Number.isSafeInteger(c.quotedAt), 'Invalid basket quote time.');
     check(['A', 'B'].includes(c.shopper), 'Choose Shopper A or B.');
@@ -78,6 +83,39 @@ function command(input) {
   return c;
 }
 
+// A count is an absolute physical quantity, including allocated stock. Only
+// committed lines carry a revision. The review captures it from observed data.
+function countLines(lines, reviewed) {
+  check(Array.isArray(lines) && lines.length >= 1 && lines.length <= 12, 'Count 1 to 12 distinct SKUs.');
+  const seen = new Set();
+  return Array.from(lines, line => {
+    fields(line, reviewed ? ['sku', 'counted', 'expectedSeq'] : ['sku', 'counted']);
+    const {sku, counted, expectedSeq} = line;
+    check(validSku(sku), 'Invalid stocktake SKU.');
+    check(integer(counted, 0, 100_000), 'Enter a whole count between 0 and 100,000 units.');
+    check(!seen.has(sku), 'Count each SKU once per stocktake.');
+    seen.add(sku);
+    if (!reviewed) return {sku, counted};
+    check(Number.isSafeInteger(expectedSeq) && expectedSeq >= 0, 'Invalid reviewed inventory revision.');
+    return {sku, counted, expectedSeq};
+  });
+}
+
+function countResult(item, counted, expectedSeq) {
+  check(item, 'Unknown stocktake SKU.');
+  check(counted >= item.reserved, 'Count for ' + item.sku + ' is below reserved units. Review the allocation.');
+  return {sku: item.sku, name: item.name, recorded: item.onHand, counted, reservedAtCount: item.reserved,
+    deltaOnHand: counted - item.onHand, availableAfter: counted - item.reserved, expectedSeq};
+}
+
+export function stocktakeReview(view, lines) {
+  const counts = countLines(lines, false);
+  const catalog = new Map(view.catalog.map(item => [item.sku, item]));
+  const revisions = new Map();
+  for (const entry of view.entries) if (entry.sku) revisions.set(entry.sku, entry.seq);
+  return counts.map(({sku, counted}) => countResult(catalog.get(sku), counted, revisions.get(sku) ?? 0));
+}
+
 function product(sku, name, priceCents, onHand = 0) {
   return {sku, name, priceCents, onHand, reserved: 0, sold: 0};
 }
@@ -88,11 +126,12 @@ function post(book, kind, values) {
     orderId: null, sku: null, deltaOnHand: 0, deltaReserved: 0,
     fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0, ...values,
   });
+  if (values.sku) book.inventorySeq.set(values.sku, book.entries.length);
 }
 
 function opening() {
   const book = {now: START, catalog: new Map(), orders: new Map(), requests: new Map(),
-    entries: [], requestId: null, openOrders: new Set()};
+    entries: [], inventorySeq: new Map(), requestId: null, openOrders: new Set()};
   for (const [sku, name, priceCents, count] of SEED) {
     book.catalog.set(sku, product(sku, name, priceCents, count));
     post(book, 'opening stock', {sku, deltaOnHand: count});
@@ -194,6 +233,18 @@ function apply(book, c) {
       post(book, 'adjust stock', {sku: c.sku, reason: c.reason, deltaOnHand: c.delta});
       break;
     }
+    case 'stocktake': {
+      // Validate the complete batch before changing the first shelf.
+      const rows = c.lines.map(({sku, counted, expectedSeq}) => {
+        check(expectedSeq === (book.inventorySeq.get(sku) ?? 0), 'Inventory changed for ' + sku + '. Review the count again.');
+        return countResult(book.catalog.get(sku), counted, expectedSeq);
+      });
+      for (const {sku, counted, recorded, reservedAtCount, expectedSeq, deltaOnHand} of rows) {
+        book.catalog.get(sku).onHand = counted;
+        post(book, 'stocktake', {sku, reason: c.reason, counted, recorded, reservedAtCount, expectedSeq, deltaOnHand});
+      }
+      break;
+    }
     case 'checkout':
       checkout(book, c);
       break;
@@ -262,7 +313,13 @@ function reconcile(book) {
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
   for (const p of book.entries) {
     if (p.sku) {
-      const balance = stock.get(p.sku) ?? {onHand: 0, reserved: 0, sold: 0};
+      const balance = stock.get(p.sku) ?? {onHand: 0, reserved: 0, sold: 0, lastSeq: 0};
+      if (p.kind === 'stocktake' && (p.recorded !== balance.onHand || p.reservedAtCount !== balance.reserved ||
+        p.expectedSeq !== balance.lastSeq || p.counted !== balance.onHand + p.deltaOnHand ||
+        p.counted < balance.reserved || p.deltaReserved !== 0 || p.orderId !== null ||
+        p.fundedCents !== 0 || p.heldCents !== 0 || p.paidCents !== 0 || p.refundedCents !== 0))
+        issues.push('Stocktake posting mismatch for ' + p.requestId + ' / ' + p.sku);
+      balance.lastSeq = p.seq;
       balance.onHand += p.deltaOnHand;
       balance.reserved += p.deltaReserved;
       if (p.kind === 'fulfil') balance.sold -= p.deltaOnHand;

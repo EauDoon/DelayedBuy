@@ -2269,3 +2269,8 @@ dialog::backdrop {
 #sb-return-form > p, .sb-return-history { margin-top: 1rem; }
 #sb-return-preview { overflow-wrap: anywhere; }
 #sb-return-preview:empty { display: none; }
+
+#sb-stocktake-form input[data-count-sku] { width: 6rem; }
+#sb-stocktake-form td .btn { margin-top: .35rem; }
+#sb-stocktake-preview { overflow-wrap: anywhere; }
+#sb-stocktake-preview:empty { display: none; }

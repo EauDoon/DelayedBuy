@@ -1,0 +1,384 @@
+{
+  "schema": "delayedbuy-merchant-audit/v3",
+  "currency": "SGD",
+  "moneyUnit": "cents",
+  "now": 1768186800000,
+  "catalog": [
+    {
+      "sku": "ARC",
+      "name": "Arc table lamp",
+      "priceCents": 18000,
+      "onHand": 1,
+      "reserved": 0,
+      "sold": 0,
+      "available": 1
+    },
+    {
+      "sku": "TRAY",
+      "name": "Desk tray",
+      "priceCents": 4500,
+      "onHand": 3,
+      "reserved": 0,
+      "sold": 1,
+      "available": 3
+    },
+    {
+      "sku": "MUG",
+      "name": "Stoneware mug",
+      "priceCents": 3000,
+      "onHand": 4,
+      "reserved": 2,
+      "sold": 3,
+      "returned": 2,
+      "restocked": 1,
+      "writtenOff": 1,
+      "available": 2
+    }
+  ],
+  "orders": [
+    {
+      "id": "56261cabee03e00263ffc73c",
+      "shopper": "A",
+      "lines": [
+        {
+          "sku": "TRAY",
+          "name": "Desk tray",
+          "quantity": 1,
+          "priceCents": 4500
+        },
+        {
+          "sku": "MUG",
+          "name": "Stoneware mug",
+          "quantity": 3,
+          "priceCents": 2400,
+          "returnedQuantity": 2,
+          "restockedQuantity": 1,
+          "writtenOffQuantity": 1
+        }
+      ],
+      "totalCents": 11700,
+      "status": "completed",
+      "createdAt": 1768183200000,
+      "readyAt": 1768186800000,
+      "expiresAt": 1768273200000,
+      "closedAt": 1768186800000,
+      "closedBy": "A",
+      "returnedCents": 4800,
+      "netPaidCents": 6900,
+      "returns": [
+        {
+          "requestId": "4b2289e5577b88cbdfc2fc1c",
+          "at": 1768186800000,
+          "sku": "MUG",
+          "quantity": 1,
+          "disposition": "restock",
+          "reason": "Sealed",
+          "refundCents": 2400
+        },
+        {
+          "requestId": "ddbe0ae3835c8f563808ecc8",
+          "at": 1768186800000,
+          "sku": "MUG",
+          "quantity": 1,
+          "disposition": "write-off",
+          "reason": "Broken",
+          "refundCents": 2400
+        }
+      ]
+    },
+    {
+      "id": "3af180d92d1af24f5f705895",
+      "shopper": "A",
+      "lines": [
+        {
+          "sku": "MUG",
+          "name": "Stoneware mug",
+          "quantity": 2,
+          "priceCents": 3000
+        }
+      ],
+      "totalCents": 6000,
+      "status": "cooling",
+      "createdAt": 1768186800000,
+      "readyAt": 1768190400000,
+      "expiresAt": 1768276800000,
+      "closedAt": null,
+      "closedBy": null
+    }
+  ],
+  "entries": [
+    {
+      "seq": 1,
+      "at": 1768183200000,
+      "kind": "opening stock",
+      "requestId": null,
+      "orderId": null,
+      "sku": "ARC",
+      "deltaOnHand": 1,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 2,
+      "at": 1768183200000,
+      "kind": "opening stock",
+      "requestId": null,
+      "orderId": null,
+      "sku": "TRAY",
+      "deltaOnHand": 4,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 3,
+      "at": 1768183200000,
+      "kind": "opening stock",
+      "requestId": null,
+      "orderId": null,
+      "sku": "MUG",
+      "deltaOnHand": 6,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 4,
+      "at": 1768183200000,
+      "kind": "reserve",
+      "requestId": "56261cabee03e00263ffc73c",
+      "orderId": "56261cabee03e00263ffc73c",
+      "sku": "TRAY",
+      "deltaOnHand": 0,
+      "deltaReserved": 1,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 5,
+      "at": 1768183200000,
+      "kind": "reserve",
+      "requestId": "56261cabee03e00263ffc73c",
+      "orderId": "56261cabee03e00263ffc73c",
+      "sku": "MUG",
+      "deltaOnHand": 0,
+      "deltaReserved": 3,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 6,
+      "at": 1768183200000,
+      "kind": "fund",
+      "requestId": "56261cabee03e00263ffc73c",
+      "orderId": "56261cabee03e00263ffc73c",
+      "sku": null,
+      "deltaOnHand": 0,
+      "deltaReserved": 0,
+      "fundedCents": 11700,
+      "heldCents": 11700,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 7,
+      "at": 1768186800000,
+      "kind": "fulfil",
+      "requestId": "3bca0ffb60d329552f8f5005",
+      "orderId": "56261cabee03e00263ffc73c",
+      "sku": "TRAY",
+      "deltaOnHand": -1,
+      "deltaReserved": -1,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 8,
+      "at": 1768186800000,
+      "kind": "fulfil",
+      "requestId": "3bca0ffb60d329552f8f5005",
+      "orderId": "56261cabee03e00263ffc73c",
+      "sku": "MUG",
+      "deltaOnHand": -3,
+      "deltaReserved": -3,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 9,
+      "at": 1768186800000,
+      "kind": "pay",
+      "requestId": "3bca0ffb60d329552f8f5005",
+      "orderId": "56261cabee03e00263ffc73c",
+      "sku": null,
+      "deltaOnHand": 0,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": -11700,
+      "paidCents": 11700,
+      "refundedCents": 0
+    },
+    {
+      "seq": 10,
+      "at": 1768186800000,
+      "kind": "sale return",
+      "requestId": "4b2289e5577b88cbdfc2fc1c",
+      "orderId": "56261cabee03e00263ffc73c",
+      "sku": "MUG",
+      "deltaOnHand": 1,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": -2400,
+      "refundedCents": 2400,
+      "quantity": 1,
+      "disposition": "restock",
+      "reason": "Sealed"
+    },
+    {
+      "seq": 11,
+      "at": 1768186800000,
+      "kind": "sale return",
+      "requestId": "ddbe0ae3835c8f563808ecc8",
+      "orderId": "56261cabee03e00263ffc73c",
+      "sku": "MUG",
+      "deltaOnHand": 0,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": -2400,
+      "refundedCents": 2400,
+      "quantity": 1,
+      "disposition": "write-off",
+      "reason": "Broken"
+    },
+    {
+      "seq": 12,
+      "at": 1768186800000,
+      "kind": "reserve",
+      "requestId": "3af180d92d1af24f5f705895",
+      "orderId": "3af180d92d1af24f5f705895",
+      "sku": "MUG",
+      "deltaOnHand": 0,
+      "deltaReserved": 2,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 13,
+      "at": 1768186800000,
+      "kind": "fund",
+      "requestId": "3af180d92d1af24f5f705895",
+      "orderId": "3af180d92d1af24f5f705895",
+      "sku": null,
+      "deltaOnHand": 0,
+      "deltaReserved": 0,
+      "fundedCents": 6000,
+      "heldCents": 6000,
+      "paidCents": 0,
+      "refundedCents": 0
+    }
+  ],
+  "reconciliation": {
+    "ok": true,
+    "fundedCents": 17700,
+    "heldCents": 6000,
+    "paidCents": 6900,
+    "refundedCents": 4800,
+    "issues": []
+  },
+  "journal": {
+    "version": 2,
+    "events": [
+      {
+        "type": "checkout",
+        "requestId": "56261cabee03e00263ffc73c",
+        "shopper": "A",
+        "lines": [
+          {
+            "sku": "TRAY",
+            "quantity": 1,
+            "priceCents": 4500
+          },
+          {
+            "sku": "MUG",
+            "quantity": 3,
+            "priceCents": 2400
+          }
+        ],
+        "coolingHours": 1,
+        "quotedAt": 1768183200000
+      },
+      {
+        "type": "advance",
+        "requestId": "80a686980e2cc85f44fc350d",
+        "hours": 1
+      },
+      {
+        "type": "complete",
+        "requestId": "3bca0ffb60d329552f8f5005",
+        "orderId": "56261cabee03e00263ffc73c",
+        "actor": "A"
+      },
+      {
+        "type": "price",
+        "requestId": "2ba4510577558aec2d4c5cbc",
+        "sku": "MUG",
+        "priceCents": 3000
+      },
+      {
+        "type": "return",
+        "requestId": "4b2289e5577b88cbdfc2fc1c",
+        "orderId": "56261cabee03e00263ffc73c",
+        "actor": "merchant",
+        "sku": "MUG",
+        "quantity": 1,
+        "expectedReturned": 0,
+        "disposition": "restock",
+        "reason": "Sealed"
+      },
+      {
+        "type": "return",
+        "requestId": "ddbe0ae3835c8f563808ecc8",
+        "orderId": "56261cabee03e00263ffc73c",
+        "actor": "merchant",
+        "sku": "MUG",
+        "quantity": 1,
+        "expectedReturned": 1,
+        "disposition": "write-off",
+        "reason": "Broken"
+      },
+      {
+        "type": "checkout",
+        "requestId": "3af180d92d1af24f5f705895",
+        "shopper": "A",
+        "lines": [
+          {
+            "sku": "MUG",
+            "quantity": 2,
+            "priceCents": 3000
+          }
+        ],
+        "coolingHours": 1,
+        "quotedAt": 1768186800000
+      }
+    ]
+  }
+}

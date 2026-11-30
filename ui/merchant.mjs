@@ -1,4 +1,4 @@
-import { merchantView } from '../core/merchant.mjs';
+import { merchantView, stocktakeReview } from '../core/merchant.mjs';
 import { buildMerchantAudit, readMerchantBackup, recoveryPlan, merchantBackupByteLimit } from '../core/recovery.mjs';
 import { readMerchant, changeMerchant, restoreMerchant, subscribeMerchant } from './merchant-store.mjs';
 
@@ -109,7 +109,60 @@ function returnPreview(reviewed) {
     action('Confirm return', 'id="sb-return-confirm" data-sb="confirm-return"', true) +
     action('Cancel return preview', 'data-sb="discard-return"') + '</div></div>';
 }
-function operations(view, draft, reviewed) {
+// Any SKU posting is a new observation boundary, including an exact count or a
+// write-off with no on-hand movement. A SKU that has no postings starts at zero.
+function stockRevisions(view) {
+  const revisions = new Map();
+  for (const row of view.entries) if (row.sku) revisions.set(row.sku, row.seq);
+  return revisions;
+}
+function stocktakeTable(rows) {
+  return table(['SKU', 'Book on hand', 'Held', 'Counted', 'Variance', 'Available after'],
+    rows.map(r => [esc(r.sku), r.recorded, r.reservedAtCount, r.counted, r.deltaOnHand, r.counted - r.reservedAtCount]));
+}
+function stocktakeDesk(view, draft) {
+  const revisions = stockRevisions(view);
+  const counts = view.catalog.map(p => {
+    const seq = revisions.get(p.sku) || 0;
+    const observation = draft.counts.get(p.sku);
+    const sku = esc(p.sku);
+    const stale = observation && observation.expectedSeq !== seq;
+    const input = '<input type="number" min="0" max="100000" step="1" id="sb-count-' + sku +
+      '" aria-label="Physical count for ' + sku + '" data-count-sku="' + sku + '" data-seq="' + seq +
+      '" value="' + esc(observation?.value ?? '') + '">' + (stale ? '<small>Stock history changed.</small>' +
+      action('Recount ' + sku, 'id="sb-recount-' + sku + '" data-recount="' + sku + '"') : '');
+    return [sku + '<small>' + esc(p.name) + '</small>', p.onHand, p.reserved, input];
+  });
+  const preview = draft.reviewed;
+  return '<section class="panel" id="sb-stocktake"><h2>Physical stocktake</h2>' +
+    '<p>Select the quantity field before counting each item. Count all sellable units on hand, including held units. Exclude unsellable items.</p>' +
+    '<p>Enter up to 12 SKU counts. A blank skips the item. Enter 0 when the physical count is zero.</p>' +
+    '<form id="sb-stocktake-form">' + table(['Item', 'Book on hand', 'Held', 'Physical count'], counts) +
+    '<div class="sb-fields"><label>Count note <input id="sb-stocktake-note" maxlength="80" required value="' +
+    esc(draft.note) + '" placeholder="e.g. Closing shelf count"></label>' + submit('Review stocktake') +
+    '</div></form><div id="sb-stocktake-preview" tabindex="-1">' + (preview ?
+    '<div class="sb-quote"><h3>Review stocktake</h3><p>' + preview.rows.length + ' of ' + view.catalog.length + ' catalog SKUs selected. ' +
+    'Confirm to post the observed counts together. Money balances stay the same.</p>' + stocktakeTable(preview.rows) +
+    '<p>Count note · ' + esc(preview.command.reason) + '</p><div class="sb-buttons">' +
+    action('Confirm stocktake', 'id="sb-stocktake-confirm" data-sb="confirm-stocktake"', true) +
+    action('Cancel stocktake preview', 'data-sb="cancel-stocktake"') + '</div></div>' : '') + '</div></section>';
+}
+function stocktakeHistory(view) {
+  const batches = new Map();
+  for (const entry of view.entries) {
+    if (entry.kind !== 'stocktake') continue;
+    if (!batches.has(entry.requestId)) batches.set(entry.requestId, []);
+    batches.get(entry.requestId).push(entry);
+  }
+  const recent = [...batches.values()].reverse().slice(0, 25);
+  return '<section class="panel" id="sb-stocktake-history"><h2>Stocktake history</h2>' + (recent.length ?
+    '<p>Latest ' + recent.length + ' of ' + batches.size + ' stocktakes. Each table covers the SKUs counted in that session.</p>' +
+    recent.map(rows => '<article class="sb-receipt"><h3>' + stamp(rows[0].at) + ' · ' + rows.length +
+      (rows.length === 1 ? ' SKU counted' : ' SKUs counted') + '</h3><p>Count note · ' + esc(rows[0].reason) +
+      '</p><p class="sb-ref">Stocktake ' + esc(rows[0].requestId) + '</p>' + stocktakeTable(rows) + '</article>').join('') :
+    '<p>No stocktakes recorded.</p>') + '</section>';
+}
+function operations(view, draft, reviewed, stocktake) {
   const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
   const priceInput = ' type="number" min="0.01" max="100000" step="0.01" required';
   const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Available', 'Gross sold', 'Returned', 'Restocked', 'Written off'], view.catalog.map(p =>
@@ -122,7 +175,7 @@ function operations(view, draft, reviewed) {
     '<label>New unit price (SGD) <input id="sb-price"' + priceInput + '></label><p>Reserved baskets keep their original prices.</p>' + submit('Update price') +
     '</form><form id="sb-list"><h3>List a new item</h3><label>SKU <input id="sb-new-sku" maxlength="24" required placeholder="e.g. VASE"></label>' +
     '<label>Item name <input id="sb-new-name" maxlength="80" required></label><label>Unit price (SGD) <input id="sb-new-price"' + priceInput + '></label>' +
-    submit('List item') + '</form></div></section><section class="panel" id="sb-queue"><h2>Open reservations</h2><p>Earliest expiry first. Releasing a reservation returns its stock and demo funds.</p>' +
+    submit('List item') + '</form></div></section>' + stocktakeDesk(view, stocktake) + '<section class="panel" id="sb-queue"><h2>Open reservations</h2><p>Earliest expiry first. Releasing a reservation returns its stock and demo funds.</p>' +
     (open.length ? open.map(o => receipt(o, true)).join('') : '<p>Queue empty.</p>') + '</section>' +
     '<section class="panel" id="sb-returns">' + returnDesk(view, draft, reviewed) + '</section>' +
     '<section class="panel"><h2>Simulation clock</h2><p>Time moves only when you advance it. All shoppers share this clock.</p>' +
@@ -169,7 +222,7 @@ function journal(view, recovery) {
     '</strong> · ' + view.catalog.length + ' items, ' + view.orders.length + ' receipts, ' + view.entries.length +
     ' postings.</p><dl class="sb-totals">' + totals + '</dl><p>Funded equals held plus net paid plus refunded. Refunds include reservation releases and sale returns. Gross sold units include later returns.</p>' +
     rec.issues.map(i => '<p>' + esc(i) + '</p>').join('') + action('Download audit JSON', 'data-sb="export"') +
-    '</section>' + recoveryPanel(recovery) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
+    '</section>' + recoveryPanel(recovery) + stocktakeHistory(view) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
     ' inventory and money postings. The download covers the entire journal.</p>' +
     table(['Entry', 'Time', 'Movement', 'Receipt', 'SKU', 'On-hand Δ', 'Reserved Δ', 'Funded Δ', 'Held Δ', 'Paid Δ', 'Refunded Δ'], entries) +
     '</section><section class="panel"><h2>Accepted commands</h2><p>Showing the latest ' + commands.length + ' of ' +
@@ -217,6 +270,18 @@ export function mountMerchant(main) {
   let recovery;
   const returnDraft = { orderId: '', sku: '', quantity: '1', disposition: 'restock', reason: '' };
   let reviewedReturn;
+  const stocktake = { counts: new Map(), note: '', reviewed: null };
+  let countEpoch = 0;
+  function cancelCountReview() {
+    countEpoch++;
+    stocktake.reviewed = null;
+    by('sb-stocktake-preview')?.replaceChildren();
+  }
+  function observeCount(input) {
+    const sku = input.dataset.countSku;
+    if (!stocktake.counts.has(sku)) stocktake.counts.set(sku, { expectedSeq: Number(input.dataset.seq), value: '' });
+    return stocktake.counts.get(sku);
+  }
   let selection = 0;
 
   function discardPreview() {
@@ -235,11 +300,19 @@ export function mountMerchant(main) {
     const focus = document.activeElement;
     const focusedId = content.contains(focus) ? focus.id : '';
     const saved = preserveFields && desk === 'Operations' ?
-      Array.from(content.querySelectorAll('input:not(#sb-returns input),select:not(#sb-returns select)'), el => [el.id, el.value]) : [];
+      [...content.querySelectorAll('input,select')].filter(el => !el.closest('#sb-returns,#sb-stocktake')).map(el => [el.id, el.value]) : [];
+    if (stocktake.reviewed) {
+      const revisions = stockRevisions(view);
+      const stale = stocktake.reviewed.command.lines.find(line => (revisions.get(line.sku) || 0) !== line.expectedSeq);
+      if (stale) {
+        cancelCountReview();
+        showMessage(stale.sku + ' changed. Recount this SKU before reviewing.');
+      }
+    }
     by('sb-now').textContent = stamp(view.now);
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
     content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote) :
-      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn) : journal(view, recovery);
+      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake) : journal(view, recovery);
     if (by('sb-return-order')) {
       returnDraft.orderId = by('sb-return-order').value;
       returnDraft.sku = by('sb-return-sku').value;
@@ -248,6 +321,7 @@ export function mountMerchant(main) {
     if (focusedId) by(focusedId)?.focus({ preventScroll: true });
   }
   function unavailable(error) {
+    cancelCountReview();
     reviewedReturn = undefined;
     discardPreview();
     view = null;
@@ -380,6 +454,35 @@ export function mountMerchant(main) {
     by('sb-return-preview').focus();
     showMessage('Review the refund and stock disposition, then confirm the return.');
   }
+  async function reviewStocktake() {
+    cancelCountReview();
+    const reviewEpoch = countEpoch;
+    try {
+      const reason = stocktake.note.trim();
+      if (!reason) throw new Error('Enter a note for this count.');
+      const selected = [...stocktake.counts].filter(([, observation]) => observation.value !== '');
+      if (!selected.length || selected.length > 12) throw new Error('Enter counts for 1 to 12 SKUs.');
+      const current = await readMerchant();
+      if (!active || desk !== 'Operations' || reviewEpoch !== countEpoch || busy) return;
+      view = current;
+      const revisions = stockRevisions(view);
+      for (const [sku, observation] of selected) {
+        if ((revisions.get(sku) || 0) !== observation.expectedSeq)
+          throw new Error(sku + ' changed. Recount this SKU before reviewing.');
+      }
+      const rows = stocktakeReview(view, selected.map(([sku, observation]) => ({ sku, counted: Number(observation.value) })));
+      const lines = rows.map(({ sku, counted, expectedSeq }) => ({ sku, counted, expectedSeq }));
+      stocktake.reviewed = { rows, command: { type: 'stocktake', requestId: newRequestId(), reason, lines } };
+      draw(true);
+      by('sb-stocktake-preview').focus();
+      showMessage('Review the selected counts and variances, then confirm the stocktake.');
+    } catch (error) {
+      if (!active || desk !== 'Operations' || reviewEpoch !== countEpoch) return;
+      draw(true);
+      showMessage(error.message || 'The stocktake could not be reviewed.');
+    }
+  }
+
   function clearReturnReview() {
     reviewedReturn = undefined;
     by('sb-return-preview')?.replaceChildren();
@@ -389,8 +492,16 @@ export function mountMerchant(main) {
     by('sb-quote')?.replaceChildren();
     showMessage('');
   }
+  shell.addEventListener('focusin', event => {
+    if (event.target.hasAttribute('data-count-sku')) observeCount(event.target);
+  });
   shell.addEventListener('input', event => {
-    if (event.target.closest('#sb-return-form')) {
+    if (event.target.closest('#sb-stocktake-form')) {
+      cancelCountReview();
+      showMessage('');
+      if (event.target.id === 'sb-stocktake-note') stocktake.note = event.target.value;
+      else if (event.target.hasAttribute('data-count-sku')) observeCount(event.target).value = event.target.value;
+    } else if (event.target.closest('#sb-return-form')) {
       clearReturnReview();
       showMessage('');
       if (event.target.id === 'sb-return-quantity') returnDraft.quantity = event.target.value;
@@ -429,6 +540,7 @@ export function mountMerchant(main) {
     const button = event.target.closest('button');
     if (!button || button.disabled || busy || !view) return;
     if (button.dataset.desk) {
+      cancelCountReview();
       clearReturnReview();
       discardPreview();
       desk = button.dataset.desk;
@@ -437,7 +549,25 @@ export function mountMerchant(main) {
       return;
     }
     const kind = button.dataset.sb;
-    if (kind === 'discard-return') {
+    if (button.dataset.recount) {
+      cancelCountReview();
+      const sku = button.dataset.recount;
+      stocktake.counts.delete(sku);
+      draw(true);
+      by('sb-count-' + sku).focus();
+      showMessage('Recount ' + sku + ' now, then enter its physical quantity.');
+    } else if (kind === 'cancel-stocktake') {
+      cancelCountReview();
+      by('sb-stocktake-note').focus();
+      showMessage('Stocktake preview cancelled. The entered counts are available to edit.');
+    } else if (kind === 'confirm-stocktake' && stocktake.reviewed) {
+      const command = stocktake.reviewed.command;
+      cancelCountReview();
+      writeChange(() => changeMerchant(command), 'Stocktake recorded.', () => {
+        stocktake.counts.clear();
+        stocktake.note = '';
+      });
+    } else if (kind === 'discard-return') {
       clearReturnReview();
       showMessage('Return preview cancelled.');
       by('sb-return-quantity')?.focus();
@@ -481,6 +611,7 @@ export function mountMerchant(main) {
       switch (event.target.id) {
         case 'sb-basket': review(); break;
         case 'sb-return-form': reviewReturn(); break;
+        case 'sb-stocktake-form': reviewStocktake(); break;
         case 'sb-stock':
           commit({ ...req, type: 'stock', sku: value('sb-stock-sku'), delta: Number(value('sb-stock-delta')), reason: value('sb-stock-reason').trim() },
             'Stock movement recorded.');
