@@ -155,3 +155,29 @@ test('a genuine V3 shop with returns and a hold acquires V4 physical count evide
   assert.throws(() => readMerchantBackup(JSON.stringify(altered)), /entries/);
   assert.throws(() => readMerchantBackup(JSON.stringify({...previous,schema:audit.schema})), /schema/i);
 });
+
+test('a genuine V4 physical count can acquire a portable shortage and retain the original order and money records', () => {
+  const text = readFileSync(new URL('./fixtures/merchant-audit-v2.3-shortage.json', import.meta.url), 'utf8');
+  const original = JSON.parse(text);
+  const journal = readMerchantBackup(text);
+  assert.deepEqual(buildMerchantAudit({...merchantView(journal),journal}), original);
+  const open = merchantApply(journal, {type:'shortage',requestId:'missing-mugs',sku:'MUG',counted:1,
+    expectedSeq:original.entries.findLast(row => row.sku === 'MUG').seq, reason:'One physical unit for two holds'});
+  const audit = buildMerchantAudit({...merchantView(open),journal:open});
+  assert.equal(audit.schema,'delayedbuy-merchant-audit/v5');
+  assert.deepEqual(audit.orders,original.orders);
+  assert.deepEqual(audit.reconciliation,original.reconciliation);
+  assert.deepEqual(readMerchantBackup(JSON.stringify(audit)),open);
+  assert.throws(() => readMerchantBackup(JSON.stringify({...audit,schema:original.schema})), /schema/i);
+  const changed = structuredClone(audit);
+  delete changed.catalog.find(row => row.sku === 'MUG').shortageCaseId;
+  assert.throws(() => readMerchantBackup(JSON.stringify(changed)), /catalog/);
+  const closed = merchantApply(open,{type:'resolveShortage',requestId:'found',caseId:'missing-mugs',sku:'MUG',counted:3,
+    expectedSeq:audit.entries.at(-1).seq, reason:'Recounted all physically present units'});
+  const closedAudit = buildMerchantAudit({...merchantView(closed),journal:closed});
+  assert.equal(closedAudit.schema,audit.schema);
+  assert.deepEqual(readMerchantBackup(JSON.stringify(closedAudit)),closed);
+  const alteredLedger = structuredClone(closedAudit);
+  alteredLedger.entries.at(-1).caseId = 'unknown';
+  assert.throws(() => readMerchantBackup(JSON.stringify(alteredLedger)), /entries/);
+});

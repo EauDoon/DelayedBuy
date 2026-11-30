@@ -9,10 +9,12 @@ const BYTE_LIMIT = 32 * 1024 * 1024;
 const LEGACY_SCHEMA = 'delayedbuy-merchant-audit/v2';
 const RETURNS_SCHEMA = 'delayedbuy-merchant-audit/v3';
 const STOCKTAKE_SCHEMA = 'delayedbuy-merchant-audit/v4';
+const SHORTAGE_SCHEMA = 'delayedbuy-merchant-audit/v5';
 
 // A return adds quantity, disposition and net-refund projections that V2
 // readers cannot validate. Keep the V2 wire format for older event histories.
 function auditSchema(journal) {
+  if (journal.events.some(event => event.type === 'shortage')) return SHORTAGE_SCHEMA;
   if (journal.events.some(event => event.type === 'stocktake')) return STOCKTAKE_SCHEMA;
   return journal.events.some(event => event.type === 'return') ? RETURNS_SCHEMA : LEGACY_SCHEMA;
 }
@@ -90,7 +92,7 @@ export function readMerchantBackup(rawText) {
   const packet = JSON.parse(rawText);
   if (!packet || typeof packet !== 'object' || Array.isArray(packet) ||
     Object.keys(packet).length !== HEADER_FIELDS.length || !HEADER_FIELDS.every(k => Object.hasOwn(packet, k)) ||
-    ![LEGACY_SCHEMA, RETURNS_SCHEMA, STOCKTAKE_SCHEMA].includes(packet.schema) || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
+    ![LEGACY_SCHEMA, RETURNS_SCHEMA, STOCKTAKE_SCHEMA, SHORTAGE_SCHEMA].includes(packet.schema) || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
     throw new Error('Expected a complete DelayedBuy merchant audit in SGD cents.');
   const expected = merchantView(packet.journal);
   if (packet.schema !== auditSchema(packet.journal)) throw new Error('Audit schema does not match its command history.');

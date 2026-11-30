@@ -2274,3 +2274,9 @@ dialog::backdrop {
 #sb-stocktake-form td .btn { margin-top: .35rem; }
 #sb-stocktake-preview { overflow-wrap: anywhere; }
 #sb-stocktake-preview:empty { display: none; }
+
+#sb-shortage-form, #sb-shortage-preview:not(:empty) { margin-top: 1.25rem; }
+#sb-shortage-form .sb-fields label { min-width: 0; max-width: 100%; grid-template-columns: minmax(0,1fr); }
+#sb-shortage-form p { margin-block: .65rem; }
+#sb-shortage-preview { overflow-wrap: anywhere; }
+#sb-shortage-preview:empty { display: none; }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.0 · 30 November 2026
+
+A verified physical count below held units can now open a shortage case. The operator confirms the observation, and the shop pauses allocation and fulfilment only for baskets containing the affected SKU. The original reservations retain their terms. Receipts can be cancelled explicitly or expire normally. A delivery alone leaves the case open. An explicit fresh recount covering the remaining holds closes the case and records its stock adjustment. Neither case decision moves money.
+
+The shortage desk lists affected receipts and original deadlines. The Journal records both decisions. V5 exports recover the complete case history, including open cases across browser profiles. Previous V2, V3 and V4 audits retain their format when no shortage has been recorded.
+
 ## 2.3.0 · 30 November 2026
 
 The Operations desk records physical counts for up to 12 selected SKUs against the stock book. Each row preserves what the operator counted, the previous book quantity and held allocation, the accepted variance and the reason. A stale or below-allocation row blocks the batch. Equal counts remain visible in the audit. Stocktake postings carry zero money movement.
