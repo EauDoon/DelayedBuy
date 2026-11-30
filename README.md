@@ -1,4 +1,4 @@
-# DelayedBuy 2.0
+# DelayedBuy 2.1
 
 [Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to run a fictional shop in your browser. Receive stock, reserve a shopper’s basket through a cooling-off period, and match every unit and simulated SGD cent to a receipt. All prices, inventory and funds are local fixtures. Two shopper labels and one merchant share this browser’s database.
 
@@ -11,6 +11,20 @@
 5. Open **Journal** to reconcile stock and money, then **Download audit JSON** for all commands, postings and receipts. Close and reopen the same browser profile at the same origin to resume the shop.
 
 From a checkout, run `python3 -m http.server 4173 --bind 127.0.0.1` and open [the local shop](http://127.0.0.1:4173/#sandbox). The [standalone HTML](https://github.com/EauDoon/DelayedBuy/raw/refs/heads/main/downloads/delayedbuy-demo.html) also bundles the sandbox. IndexedDB must be available for merchant writes. For consistent storage when using the download, serve the file at a fixed loopback address.
+
+### Recover a shop from an audit
+
+**Journal → Download audit JSON** saves the complete command history. V2.0 could reopen its IndexedDB journal in the same profile. Version 2.1 also reads the original V2.0 download, so you can resume in another browser profile or catch up an older copy of the shop.
+
+1. On the destination, open **Merchant sandbox → Journal → Recover a journal** and choose your downloaded file. The app replays it and compares its catalog, receipts, stock and money postings, balances, currency and clock against the supplied report.
+2. The preview shows the local command count, commands to append, resulting balances and next expiry. Select **Confirm restore** to apply it. **Cancel preview** leaves the shop as it was.
+3. Open **Shop** or **Operations** to continue at the saved simulation time. An identical file requires no further write. A later backup can extend the local shop when every earlier command matches.
+
+The entire append runs in one IndexedDB transaction. If another tab changes the shop, review the file again. Storage failures roll back the append. Older files and divergent histories cannot replace local decisions. If the original database is damaged, keep it intact and use a fresh browser profile with a prior export. A missing backup cannot reconstruct data lost with the browser profile.
+
+Files stay on-device. Validation establishes internal consistency. A person can create a different, internally consistent fictional shop, so use a file you recognise. The input limit is 32 MiB. Recovery retains the existing 1,000-command capacity and clock rules. A full journal can be restored for inspection. The original V1 checkout and reservation records use their own stores.
+
+Run `node --test tests/recovery.test.mjs` for validation and history compatibility. With Chromium available, `python3 tests/merchant_recovery_browser.py` verifies fresh recovery, suffix catch-up, interruption rollback, duplicate attempts, conflicting tabs, damaged local storage and continuation after restart. To exercise an older exporter, pass `--original /path/to/v2.0-demo.html`.
 
 ### V2 scope and acceptance
 
