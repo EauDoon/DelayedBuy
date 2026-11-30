@@ -1,4 +1,4 @@
-# DelayedBuy 2.1
+# DelayedBuy 2.2
 
 [Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to run a fictional shop in your browser. Receive stock, reserve a shopper’s basket through a cooling-off period, and match every unit and simulated SGD cent to a receipt. All prices, inventory and funds are local fixtures. Two shopper labels and one merchant share this browser’s database.
 
@@ -12,9 +12,19 @@
 
 From a checkout, run `python3 -m http.server 4173 --bind 127.0.0.1` and open [the local shop](http://127.0.0.1:4173/#sandbox). The [standalone HTML](https://github.com/EauDoon/DelayedBuy/raw/refs/heads/main/downloads/delayedbuy-demo.html) also bundles the sandbox. IndexedDB must be available for merchant writes. For consistent storage when using the download, serve the file at a fixed loopback address.
 
+### Return part of a completed sale
+
+Open **Merchant sandbox → Operations → Sale returns**. Select the completed receipt and purchased item, enter the returned quantity and a reason, then choose **Restock for sale** or **Write off as unsellable**. **Review return** displays the simulated refund at the unit price saved on that receipt. **Confirm return** appends the decision, updates inventory and reports the refund on the shopper’s receipt.
+
+- Restocking makes the units available to other shoppers. A write-off records unsellable units and leaves availability unchanged.
+- Each receipt line tracks units already returned. A second operator who reviewed that line before a return must review its new remaining quantity. A confirmed request can be retried without another refund.
+- Gross sold records original fulfilment. Paid is net of post-sale refunds. The ledger preserves the sale price and principal, appends a negative paid movement and an equal positive refund, and tracks the disposition per SKU. The funding equation remains funded = held + paid + refunded.
+
+For a reproducible example, the V2.1 browser fixture contains three mugs at SGD 24 and one tray at SGD 45. After a catalog change to SGD 30, each returned mug still refunds SGD 24. With two mugs restocked and one written off, the original SGD 117 sale reconciles to SGD 45 retained and SGD 72 refunded.
+
 ### Recover a shop from an audit
 
-**Journal → Download audit JSON** saves the complete command history. V2.0 could reopen its IndexedDB journal in the same profile. Version 2.1 also reads the original V2.0 download, so you can resume in another browser profile or catch up an older copy of the shop.
+**Journal → Download audit JSON** saves the complete command history. V2.0 could reopen its IndexedDB journal in the same profile. Versions 2.1 and later also read the original V2.0 download, so you can resume in another browser profile or catch up an older copy of the shop.
 
 1. On the destination, open **Merchant sandbox → Journal → Recover a journal** and choose your downloaded file. The app replays it and compares its catalog, receipts, stock and money postings, balances, currency and clock against the supplied report.
 2. The preview shows the local command count, commands to append, resulting balances and next expiry. Select **Confirm restore** to apply it. **Cancel preview** leaves the shop as it was.
@@ -22,9 +32,11 @@ From a checkout, run `python3 -m http.server 4173 --bind 127.0.0.1` and open [th
 
 The entire append runs in one IndexedDB transaction. If another tab changes the shop, review the file again. Storage failures roll back the append. Older files and divergent histories cannot replace local decisions. If the original database is damaged, keep it intact and use a fresh browser profile with a prior export. A missing backup cannot reconstruct data lost with the browser profile.
 
+Version 2.2 reads the audit files produced by 2.0 and 2.1. A history with no post-sale returns still exports the same V2 format. After its first post-sale return, an audit uses `delayedbuy-merchant-audit/v3` to describe quantities, dispositions and net payments. Use version 2.2 or later to reopen that shop or import its V3 audit. Refresh any tabs running an older build.
+
 Files stay on-device. Validation establishes internal consistency. A person can create a different, internally consistent fictional shop, so use a file you recognise. The input limit is 32 MiB. Recovery retains the existing 1,000-command capacity and clock rules. A full journal can be restored for inspection. The original V1 checkout and reservation records use their own stores.
 
-Run `node --test tests/recovery.test.mjs` for validation and history compatibility. With Chromium available, `python3 tests/merchant_recovery_browser.py` verifies fresh recovery, suffix catch-up, interruption rollback, duplicate attempts, conflicting tabs, damaged local storage and continuation after restart. To exercise an older exporter, pass `--original /path/to/v2.0-demo.html`.
+Run `node --test tests/recovery.test.mjs` for validation and history compatibility. With Chromium available, `python3 tests/merchant_recovery_browser.py` verifies fresh recovery, suffix catch-up, interruption rollback, duplicate attempts, conflicting tabs, damaged local storage and continuation after restart. To exercise an older exporter, pass `--original /path/to/v2.0-demo.html`. The packaged returns check, `python3 tests/merchant_returns_browser.py`, imports a real 2.1 browser download, records partial returns, restarts the browser and continues in a second profile.
 
 ### V2 scope and acceptance
 

@@ -6,7 +6,14 @@ import { merchantView } from './merchant.mjs';
 // receipt/quote line pairs (under 900 bytes per pair even for escaped names).
 // The remaining command, receipt, catalog and balance fields fit in the margin.
 const BYTE_LIMIT = 32 * 1024 * 1024;
-const SCHEMA = 'delayedbuy-merchant-audit/v2';
+const LEGACY_SCHEMA = 'delayedbuy-merchant-audit/v2';
+const RETURNS_SCHEMA = 'delayedbuy-merchant-audit/v3';
+
+// A return adds quantity, disposition and net-refund projections that V2
+// readers cannot validate. Keep the V2 wire format for older event histories.
+function auditSchema(journal) {
+  return journal.events.some(event => event.type === 'return') ? RETURNS_SCHEMA : LEGACY_SCHEMA;
+}
 const PROJECTIONS = ['now', 'catalog', 'orders', 'entries', 'reconciliation'];
 const HEADER_FIELDS = ['schema', 'currency', 'moneyUnit', ...PROJECTIONS, 'journal'];
 
@@ -14,7 +21,7 @@ export function merchantBackupByteLimit() { return BYTE_LIMIT; }
 
 export function buildMerchantAudit(view) {
   const {now, catalog, orders, entries, reconciliation, journal} = view;
-  return {schema: SCHEMA, currency: 'SGD', moneyUnit: 'cents', now, catalog, orders, entries, reconciliation, journal};
+  return {schema: auditSchema(journal), currency: 'SGD', moneyUnit: 'cents', now, catalog, orders, entries, reconciliation, journal};
 }
 
 // JSON.parse accepts duplicate keys, including spellings that differ only by
@@ -81,9 +88,10 @@ export function readMerchantBackup(rawText) {
   const packet = JSON.parse(rawText);
   if (!packet || typeof packet !== 'object' || Array.isArray(packet) ||
     Object.keys(packet).length !== HEADER_FIELDS.length || !HEADER_FIELDS.every(k => Object.hasOwn(packet, k)) ||
-    packet.schema !== SCHEMA || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
-    throw new Error('Expected a complete DelayedBuy V2 audit in SGD cents.');
+    ![LEGACY_SCHEMA, RETURNS_SCHEMA].includes(packet.schema) || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
+    throw new Error('Expected a complete DelayedBuy merchant audit in SGD cents.');
   const expected = merchantView(packet.journal);
+  if (packet.schema !== auditSchema(packet.journal)) throw new Error('Audit schema does not match its command history.');
   if (!expected.reconciliation.ok) throw new Error('The replayed journal did not reconcile.');
   for (const k of PROJECTIONS) {
     if (!sameValue(packet[k], expected[k])) throw new Error('Audit ' + k + ' differs from the replayed journal.');

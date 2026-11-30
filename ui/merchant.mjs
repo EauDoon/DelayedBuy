@@ -31,6 +31,14 @@ function table(headings, rows) {
 function lineSummary(lines) {
   return lines.map(l => esc(l.quantity) + ' × ' + esc(l.name) + ' @ ' + money(l.priceCents)).join('<br>');
 }
+function returnHistory(order) {
+  if (!order.returns?.length) return '';
+  const rows = order.returns.map(r => [stamp(r.at), esc(r.sku), r.quantity,
+    r.disposition === 'restock' ? 'Restocked' : 'Written off', esc(r.reason), money(r.refundCents)]);
+  return '<div class="sb-return-history"><h4>Return history</h4><p>Refunded after sale ' + money(order.returnedCents) +
+    ' · Net paid ' + money(order.netPaidCents) + '</p>' +
+    table(['Return time', 'SKU', 'Units', 'Disposition', 'Reason', 'Refund'], rows) + '</div>';
+}
 function receipt(order, operator) {
   const open = order.status === 'cooling' || order.status === 'ready';
   const target = 'data-order="' + esc(order.id) + '"';
@@ -42,7 +50,7 @@ function receipt(order, operator) {
     esc(order.id) + '</p><p>' + lineSummary(order.lines) + '</p><dl class="sb-dates"><div><dt>Reserved</dt><dd>' +
     stamp(order.createdAt) + '</dd></div><div><dt>Ready</dt><dd>' + stamp(order.readyAt) + '</dd></div><div><dt>Expires</dt><dd>' +
     stamp(order.expiresAt) + '</dd></div></dl>' + (open ? '<div class="sb-buttons">' + complete + cancel + '</div>' :
-      '<p>Closed ' + stamp(order.closedAt) + ' by ' + esc(order.closedBy) + '.</p>') + '</article>';
+      '<p>Closed ' + stamp(order.closedAt) + ' by ' + esc(order.closedBy) + '.</p>') + returnHistory(order) + '</article>';
 }
 function shop(view, shopper, cooling, basket, quote) {
   const catalog = view.catalog.map(p => [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.available,
@@ -65,11 +73,47 @@ function quoteHtml(quote) {
     stamp(quote.quotedAt + (quote.coolingHours + 24) * 3_600_000) + '</p>' +
     action('Reserve basket', 'data-sb="reserve"', true) + '</div>';
 }
-function operations(view) {
+function saleLine(view, draft) {
+  const sales = view.orders.filter(o => o.status === 'completed').reverse();
+  const order = sales.find(o => o.id === draft.orderId) ?? sales[0];
+  const line = order?.lines.find(l => l.sku === draft.sku) ??
+    order?.lines.find(l => (l.returnedQuantity || 0) < l.quantity) ?? order?.lines[0];
+  return { sales, order, line };
+}
+function returnDesk(view, draft, reviewed) {
+  const { sales, order, line } = saleLine(view, draft);
+  const heading = '<h2>Sale returns</h2>';
+  if (!order) return heading + '<p>Complete a purchase to review a return against its receipt.</p>';
+  const available = line.quantity - (line.returnedQuantity || 0);
+  const saleOptions = sales.map(o => [o.id, 'Shopper ' + o.shopper + ' · ' + money(o.totalCents) + ' · ' + o.id]);
+  const skuOptions = order.lines.map(l => [l.sku, l.sku + ' · ' + l.name]);
+  return heading + '<form id="sb-return-form"><div class="sb-fields"><label>Sale receipt <select id="sb-return-order">' +
+    options(saleOptions, order.id) + '</select></label><label>Purchased item <select id="sb-return-sku">' +
+    options(skuOptions, line.sku) + '</select></label></div><p>' + available + ' of ' + line.quantity + ' units returnable at ' +
+    money(line.priceCents) + ' per unit on the original receipt.</p>' + (available > 0 ?
+    '<div class="sb-fields"><label>Return quantity <input id="sb-return-quantity" type="number" min="1" step="1" max="' + available +
+    '" value="' + esc(draft.quantity) + '" required></label><label>Stock disposition <select id="sb-return-disposition">' +
+    options([['restock','Restock for sale'], ['write-off','Write off as unsellable']], draft.disposition) +
+    '</select></label><label>Reason for return <input id="sb-return-reason" maxlength="80" value="' + esc(draft.reason) +
+    '" required></label>' + submit('Review return') + '</div>' : '<p>This line has been fully returned.</p>') +
+    '</form><div id="sb-return-preview" tabindex="-1">' + (reviewed ? returnPreview(reviewed) : '') + '</div>' + receipt(order, true);
+}
+function returnPreview(reviewed) {
+  const { command, priceCents, shopper, name } = reviewed;
+  const total = command.quantity * priceCents;
+  return '<div class="sb-quote"><h3>Review sale return</h3><p>Refund Shopper ' + esc(shopper) + ' <strong>' + money(total) +
+    '</strong> in demo funds for ' + command.quantity + ' × ' + esc(name) + ' (' + esc(command.sku) + ') at the locked price of ' +
+    money(priceCents) + ' each.</p><p>Receipt ' + esc(command.orderId) + ' · ' +
+    (command.disposition === 'restock' ? 'Add the units back to available stock.' : 'Record the units as unsellable.') +
+    '</p><p>Return reason · ' + esc(command.reason) + '</p><div class="sb-buttons">' +
+    action('Confirm return', 'id="sb-return-confirm" data-sb="confirm-return"', true) +
+    action('Cancel return preview', 'data-sb="discard-return"') + '</div></div>';
+}
+function operations(view, draft, reviewed) {
   const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
   const priceInput = ' type="number" min="0.01" max="100000" step="0.01" required';
-  const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Available', 'Sold'], view.catalog.map(p =>
-    [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.onHand, p.reserved, p.available, p.sold]));
+  const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Available', 'Gross sold', 'Returned', 'Restocked', 'Written off'], view.catalog.map(p =>
+    [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.onHand, p.reserved, p.available, p.sold, p.returned || 0, p.restocked || 0, p.writtenOff || 0]));
   const open = view.orders.filter(o => o.status === 'cooling' || o.status === 'ready').sort((a,b) => a.expiresAt - b.expiresAt);
   return '<section class="panel"><h2>Inventory</h2>' + stock + '<div class="sb-grids"><form id="sb-stock"><h3>Adjust stock</h3>' +
     '<label>Item <select id="sb-stock-sku">' + skuOptions + '</select></label><label>Units received (+) or written off (−) <input id="sb-stock-delta" type="number" min="-1000" max="1000" step="1" required></label>' +
@@ -80,12 +124,13 @@ function operations(view) {
     '<label>Item name <input id="sb-new-name" maxlength="80" required></label><label>Unit price (SGD) <input id="sb-new-price"' + priceInput + '></label>' +
     submit('List item') + '</form></div></section><section class="panel" id="sb-queue"><h2>Open reservations</h2><p>Earliest expiry first. Releasing a reservation returns its stock and demo funds.</p>' +
     (open.length ? open.map(o => receipt(o, true)).join('') : '<p>Queue empty.</p>') + '</section>' +
+    '<section class="panel" id="sb-returns">' + returnDesk(view, draft, reviewed) + '</section>' +
     '<section class="panel"><h2>Simulation clock</h2><p>Time moves only when you advance it. All shoppers share this clock.</p>' +
     '<form id="sb-clock" class="sb-fields"><label>Advance by <select id="sb-advance">' + hoursOptions(1) + '</select></label>' + submit('Advance clock') + '</form></section>';
 }
 function recoveryPanel(recovery) {
   const picker = '<section class="panel" id="sb-recovery"><h2>Recover a journal</h2>' +
-    '<p>Choose a DelayedBuy V2 audit from this device. A recovery can append missing commands when the histories match.</p>' +
+    '<p>Choose a DelayedBuy merchant audit from this device. A recovery can append missing commands when the histories match.</p>' +
     '<label for="sb-recovery-file">Audit JSON file</label><input type="file" id="sb-recovery-file" accept=".json,application/json">';
   const cancel = action('Cancel preview', 'id="sb-recovery-cancel" data-sb="cancel-preview"');
   let detail = '';
@@ -114,6 +159,7 @@ function journal(view, recovery) {
   const amounts = ['funded', 'held', 'paid', 'refunded'];
   const totals = amounts.map(k => '<div><dt>' + k + '</dt><dd>' + money(rec[k + 'Cents']) + '</dd></div>').join('');
   const entries = view.entries.slice(-100).reverse().map(p => [p.seq, stamp(p.at), esc(p.kind) +
+    (p.disposition ? '<small>' + esc(p.quantity) + ' × ' + esc(p.disposition) + '</small>' : '') +
     (p.reason ? '<small>' + esc(p.reason) + '</small>' : ''), esc(p.orderId ?? '—'), esc(p.sku ?? '—'), p.deltaOnHand, p.deltaReserved,
     ...amounts.map(k => money(p[k + 'Cents']))]);
   const events = view.journal.events;
@@ -121,7 +167,7 @@ function journal(view, recovery) {
     [events.length - tail.length + i + 1, esc(event.type), esc(event.requestId), esc(event.sku ?? event.orderId ?? event.shopper ?? '—')]).reverse();
   return '<section class="panel" id="sb-reconcile"><h2>Reconciliation</h2><p><strong>' + (rec.ok ? 'Balanced' : 'Needs review') +
     '</strong> · ' + view.catalog.length + ' items, ' + view.orders.length + ' receipts, ' + view.entries.length +
-    ' postings.</p><dl class="sb-totals">' + totals + '</dl><p>Funded equals held plus paid plus refunded. Reserved and sold units are checked against each item’s receipts.</p>' +
+    ' postings.</p><dl class="sb-totals">' + totals + '</dl><p>Funded equals held plus net paid plus refunded. Refunds include reservation releases and sale returns. Gross sold units include later returns.</p>' +
     rec.issues.map(i => '<p>' + esc(i) + '</p>').join('') + action('Download audit JSON', 'data-sb="export"') +
     '</section>' + recoveryPanel(recovery) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
     ' inventory and money postings. The download covers the entire journal.</p>' +
@@ -169,6 +215,8 @@ export function mountMerchant(main) {
   let view, quote, desk = 'Shop', shopper = 'A', cooling = 24;
   let active = true, busy = false, epoch = 0;
   let recovery;
+  const returnDraft = { orderId: '', sku: '', quantity: '1', disposition: 'restock', reason: '' };
+  let reviewedReturn;
   let selection = 0;
 
   function discardPreview() {
@@ -187,15 +235,20 @@ export function mountMerchant(main) {
     const focus = document.activeElement;
     const focusedId = content.contains(focus) ? focus.id : '';
     const saved = preserveFields && desk === 'Operations' ?
-      Array.from(content.querySelectorAll('input,select'), el => [el.id, el.value]) : [];
+      Array.from(content.querySelectorAll('input:not(#sb-returns input),select:not(#sb-returns select)'), el => [el.id, el.value]) : [];
     by('sb-now').textContent = stamp(view.now);
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
     content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote) :
-      desk === 'Operations' ? operations(view) : journal(view, recovery);
+      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn) : journal(view, recovery);
+    if (by('sb-return-order')) {
+      returnDraft.orderId = by('sb-return-order').value;
+      returnDraft.sku = by('sb-return-sku').value;
+    }
     for (const [id, value] of saved) if (by(id)) by(id).value = value;
     if (focusedId) by(focusedId)?.focus({ preventScroll: true });
   }
   function unavailable(error) {
+    reviewedReturn = undefined;
     discardPreview();
     view = null;
     setInteractive(false);
@@ -214,6 +267,14 @@ export function mountMerchant(main) {
       if (recovery?.expected && JSON.stringify(recovery.expected) !== JSON.stringify(current.journal)) {
         discardPreview();
         showMessage('Local history changed. Select the audit again to review a fresh preview.');
+      }
+      if (reviewedReturn) {
+        const { command } = reviewedReturn;
+        const sold = current.orders.find(o => o.id === command.orderId)?.lines.find(l => l.sku === command.sku);
+        if (!sold || (sold.returnedQuantity || 0) !== command.expectedReturned) {
+          reviewedReturn = undefined;
+          showMessage('The returnable quantity changed. Review the current receipt before confirming.');
+        }
       }
       view = current;
       setInteractive(true);
@@ -248,7 +309,7 @@ export function mountMerchant(main) {
       discardPreview();
       draw();
       showMessage((error.message || 'Cannot preview this file.') +
-        ' Select a matching V2 audit. To recover a separate history, open the sandbox in a fresh browser profile.');
+        ' Select a matching merchant audit. To recover a separate history, open the sandbox in a fresh browser profile.');
     }
   }
 
@@ -303,19 +364,57 @@ export function mountMerchant(main) {
     shell.querySelector('[data-sb="reserve"]').focus();
     showMessage('Review the prices and deadlines, then reserve your basket.');
   }
+  function reviewReturn() {
+    const { order, line } = saleLine(view, returnDraft);
+    if (!line) throw new Error('Select a completed sale and a purchased item.');
+    const expectedReturned = line.returnedQuantity || 0;
+    const quantity = Number(returnDraft.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > line.quantity - expectedReturned)
+      throw new Error('Enter a quantity within the remaining units for this receipt.');
+    const reason = returnDraft.reason.trim();
+    if (!reason) throw new Error('Enter a reason for this return.');
+    const command = { type: 'return', actor: 'merchant', requestId: newRequestId(), orderId: order.id,
+      sku: line.sku, quantity, expectedReturned, disposition: returnDraft.disposition, reason };
+    reviewedReturn = { command, priceCents: line.priceCents, shopper: order.shopper, name: line.name };
+    by('sb-return-preview').innerHTML = returnPreview(reviewedReturn);
+    by('sb-return-preview').focus();
+    showMessage('Review the refund and stock disposition, then confirm the return.');
+  }
+  function clearReturnReview() {
+    reviewedReturn = undefined;
+    by('sb-return-preview')?.replaceChildren();
+  }
   function clearQuote() {
     quote = null;
     by('sb-quote')?.replaceChildren();
     showMessage('');
   }
   shell.addEventListener('input', event => {
-    if (event.target.hasAttribute('data-quantity')) {
+    if (event.target.closest('#sb-return-form')) {
+      clearReturnReview();
+      showMessage('');
+      if (event.target.id === 'sb-return-quantity') returnDraft.quantity = event.target.value;
+      if (event.target.id === 'sb-return-reason') returnDraft.reason = event.target.value;
+    } else if (event.target.hasAttribute('data-quantity')) {
       baskets[shopper].set(event.target.dataset.quantity, event.target.value);
       clearQuote();
     }
   });
   shell.addEventListener('change', event => {
-    if (event.target.id === 'sb-recovery-file') {
+    const { id, value } = event.target;
+    if (id === 'sb-return-order' || id === 'sb-return-sku') {
+      clearReturnReview();
+      returnDraft.orderId = by('sb-return-order').value;
+      returnDraft.sku = id === 'sb-return-sku' ? value : '';
+      returnDraft.quantity = '1';
+      returnDraft.reason = '';
+      by('sb-returns').innerHTML = returnDesk(view, returnDraft, undefined);
+      returnDraft.sku = by('sb-return-sku').value;
+      by(id)?.focus({ preventScroll: true });
+    } else if (id === 'sb-return-disposition') {
+      clearReturnReview();
+      returnDraft.disposition = value;
+    } else if (event.target.id === 'sb-recovery-file') {
       previewFile(event.target.files[0]);
     } else if (event.target.id === 'sb-shopper') {
       shopper = event.target.value;
@@ -330,6 +429,7 @@ export function mountMerchant(main) {
     const button = event.target.closest('button');
     if (!button || button.disabled || busy || !view) return;
     if (button.dataset.desk) {
+      clearReturnReview();
       discardPreview();
       desk = button.dataset.desk;
       showMessage('');
@@ -337,7 +437,20 @@ export function mountMerchant(main) {
       return;
     }
     const kind = button.dataset.sb;
-    if (kind === 'cancel-preview') {
+    if (kind === 'discard-return') {
+      clearReturnReview();
+      showMessage('Return preview cancelled.');
+      by('sb-return-quantity')?.focus();
+    } else if (kind === 'confirm-return' && reviewedReturn) {
+      const { command } = reviewedReturn;
+      clearReturnReview();
+      writeChange(() => changeMerchant(command), 'Sale return recorded.', () => {
+        returnDraft.orderId = command.orderId;
+        returnDraft.sku = command.sku;
+        returnDraft.quantity = '1';
+        returnDraft.reason = '';
+      });
+    } else if (kind === 'cancel-preview') {
       discardPreview();
       draw();
       showMessage('Recovery preview cancelled.');
@@ -367,6 +480,7 @@ export function mountMerchant(main) {
     try {
       switch (event.target.id) {
         case 'sb-basket': review(); break;
+        case 'sb-return-form': reviewReturn(); break;
         case 'sb-stock':
           commit({ ...req, type: 'stock', sku: value('sb-stock-sku'), delta: Number(value('sb-stock-delta')), reason: value('sb-stock-reason').trim() },
             'Stock movement recorded.');
