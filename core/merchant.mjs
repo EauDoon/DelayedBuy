@@ -1,0 +1,270 @@
+// Persist only accepted commands. The journal is the source for stock, receipts,
+// financial postings and simulated time. No browser APIs or real funds are used.
+const HOUR = 3_600_000;
+const START = Date.UTC(2026, 0, 12, 2);
+const LIMIT = 1000;
+const SEED = [
+  ['ARC', 'Arc table lamp', 18_000, 1],
+  ['TRAY', 'Desk tray', 4_500, 4],
+  ['MUG', 'Stoneware mug', 2_400, 6],
+];
+const FIELDS = {
+  list: ['sku', 'name', 'priceCents'],
+  price: ['sku', 'priceCents'],
+  stock: ['sku', 'delta', 'reason'],
+  checkout: ['shopper', 'lines', 'coolingHours', 'quotedAt'],
+  complete: ['orderId', 'actor'],
+  cancel: ['orderId', 'actor'],
+  advance: ['hours'],
+};
+
+function check(ok, message) {
+  if (!ok) throw new Error(message);
+}
+
+function fields(value, keys) {
+  check(value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k)),
+  'Unexpected or missing merchant record fields.');
+}
+function integer(n, min, max) { return Number.isSafeInteger(n) && n >= min && n <= max; }
+function validId(id) { return typeof id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(id); }
+function validSku(sku) { return typeof sku === 'string' && /^[A-Z][A-Z0-9_-]{0,23}$/.test(sku); }
+function validPrice(n) { return integer(n, 1, 10_000_000); }
+function label(s) { return typeof s === 'string' && s.length > 0 && s.length <= 80 && s === s.trim() && !/[\x00-\x1f\x7f]/.test(s); }
+
+// Copy fields in canonical order so retries can compare equivalent JSON.
+function command(input) {
+  check(input && typeof input.type === 'string' && Object.hasOwn(FIELDS, input.type), 'Unknown merchant command.');
+  const keys = ['type', 'requestId', ...FIELDS[input.type]];
+  fields(input, keys);
+  const c = Object.fromEntries(keys.map(k => [k, input[k]]));
+  check(validId(c.requestId), 'Invalid request ID.');
+  if ('sku' in c) check(validSku(c.sku), 'Use an uppercase SKU of 1 to 24 characters.');
+  if ('priceCents' in c) check(validPrice(c.priceCents), 'Enter a positive SGD price up to S$100,000 in cents.');
+  if ('name' in c) check(label(c.name), 'Use a product name of 1 to 80 characters.');
+  if (c.type === 'stock') {
+    check(integer(c.delta, -1000, 1000) && c.delta !== 0, 'Use a nonzero stock movement of up to 1,000 units.');
+    check(label(c.reason), 'Give a stock movement reason of 1 to 80 characters.');
+  }
+  if (c.type === 'checkout') {
+    check(Number.isSafeInteger(c.quotedAt), 'Invalid basket quote time.');
+    check(['A', 'B'].includes(c.shopper), 'Choose Shopper A or B.');
+    check([1, 24, 48].includes(c.coolingHours), 'Choose a cooling period of 1, 24 or 48 hours.');
+    check(Array.isArray(c.lines) && c.lines.length >= 1 && c.lines.length <= 12, 'Choose 1 to 12 basket lines.');
+    const unique = new Set();
+    c.lines = Array.from(c.lines, line => {
+      fields(line, ['sku', 'quantity', 'priceCents']);
+      const {sku, quantity, priceCents} = line;
+      check(validSku(sku) && integer(quantity, 1, 99) && validPrice(priceCents), 'Invalid basket quote.');
+      check(!unique.has(sku), 'Each SKU must occur once in the basket.');
+      unique.add(sku);
+      return {sku, quantity, priceCents};
+    });
+  }
+  if ('orderId' in c) {
+    check(validId(c.orderId), 'Invalid order ID.');
+    check(['A', 'B', 'merchant'].includes(c.actor), 'Choose a valid acting shopper or merchant.');
+  }
+  if (c.type === 'advance') check([1, 24, 48].includes(c.hours), 'Advance the simulation by 1, 24 or 48 hours.');
+  return c;
+}
+
+function product(sku, name, priceCents, onHand = 0) {
+  return {sku, name, priceCents, onHand, reserved: 0, sold: 0};
+}
+
+function post(book, kind, values) {
+  book.entries.push({
+    seq: book.entries.length + 1, at: book.now, kind, requestId: book.requestId,
+    orderId: null, sku: null, deltaOnHand: 0, deltaReserved: 0,
+    fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0, ...values,
+  });
+}
+
+function opening() {
+  const book = {now: START, catalog: new Map(), orders: new Map(), requests: new Map(),
+    entries: [], requestId: null, openOrders: new Set()};
+  for (const [sku, name, priceCents, count] of SEED) {
+    book.catalog.set(sku, product(sku, name, priceCents, count));
+    post(book, 'opening stock', {sku, deltaOnHand: count});
+  }
+  return book;
+}
+
+function findProduct(book, sku) {
+  const item = book.catalog.get(sku);
+  check(item, 'Unknown catalog SKU.');
+  return item;
+}
+
+function checkout(book, c) {
+  check(c.quotedAt === book.now, 'The simulation clock changed. Review the basket and deadlines again.');
+  const lines = c.lines.map(({sku, priceCents, quantity}) => {
+    const item = findProduct(book, sku);
+    check(item.priceCents === priceCents, 'A listed price changed. Review the basket again.');
+    check(quantity <= item.onHand - item.reserved, 'Insufficient available stock. Review the basket.');
+    return {sku, name: item.name, quantity, priceCents};
+  });
+  const totalCents = lines.reduce((total, line) => total + line.quantity * line.priceCents, 0);
+  const readyAt = book.now + c.coolingHours * HOUR;
+  const order = {id: c.requestId, shopper: c.shopper, lines, totalCents, status: 'cooling',
+    createdAt: book.now, readyAt, expiresAt: readyAt + 24 * HOUR, closedAt: null, closedBy: null};
+  book.orders.set(order.id, order);
+  book.openOrders.add(order);
+  for (const line of lines) {
+    book.catalog.get(line.sku).reserved += line.quantity;
+    post(book, 'reserve', {orderId: order.id, sku: line.sku, deltaReserved: line.quantity});
+  }
+  post(book, 'fund', {orderId: order.id, heldCents: totalCents, fundedCents: totalCents});
+}
+
+function close(book, order, status, actor, at) {
+  const sale = status === 'completed';
+  for (const {sku, quantity} of order.lines) {
+    const item = book.catalog.get(sku);
+    item.reserved -= quantity;
+    if (sale) {
+      item.onHand -= quantity;
+      item.sold += quantity;
+    }
+    post(book, sale ? 'fulfil' : 'release', {at, orderId: order.id, sku, deltaReserved: -quantity,
+      deltaOnHand: sale ? -quantity : 0});
+  }
+  const amount = order.totalCents;
+  post(book, sale ? 'pay' : 'refund', {at, orderId: order.id, heldCents: -amount,
+    paidCents: sale ? amount : 0, refundedCents: sale ? 0 : amount});
+  Object.assign(order, {status, closedBy: actor, closedAt: at});
+  book.openOrders.delete(order);
+}
+
+function apply(book, c) {
+  book.requestId = c.requestId;
+  switch (c.type) {
+    case 'list':
+      check(!book.catalog.has(c.sku), 'This SKU already exists.');
+      check(book.catalog.size < 100, 'Catalog limit reached (100 SKUs).');
+      book.catalog.set(c.sku, product(c.sku, c.name, c.priceCents));
+      break;
+    case 'price':
+      findProduct(book, c.sku).priceCents = c.priceCents;
+      break;
+    case 'stock': {
+      const item = findProduct(book, c.sku);
+      const next = item.onHand + c.delta;
+      check(integer(next, item.reserved, 100_000), 'Stock movement would remove reserved units or exceed the stock limit.');
+      item.onHand = next;
+      post(book, 'adjust stock', {sku: c.sku, reason: c.reason, deltaOnHand: c.delta});
+      break;
+    }
+    case 'checkout':
+      checkout(book, c);
+      break;
+    case 'complete':
+    case 'cancel': {
+      const order = book.orders.get(c.orderId);
+      check(order, 'Unknown merchant order.');
+      check(book.openOrders.has(order), 'This order is already closed.');
+      check(c.actor === order.shopper || (c.type === 'cancel' && c.actor === 'merchant'),
+        'Only the owning shopper may decide, or the merchant may cancel.');
+      if (c.type === 'complete') check(book.now >= order.readyAt, 'Cooling-off period is still running.');
+      close(book, order, c.type === 'complete' ? 'completed' : 'cancelled', c.actor, book.now);
+      break;
+    }
+    case 'advance': {
+      book.now += c.hours * HOUR;
+      const due = [...book.openOrders].filter(o => o.expiresAt <= book.now).sort((a,b) => a.expiresAt - b.expiresAt);
+      for (const order of due) close(book, order, 'expired', 'clock', order.expiresAt);
+      for (const order of book.openOrders) if (order.readyAt <= book.now) order.status = 'ready';
+      break;
+    }
+  }
+  book.requests.set(c.requestId, JSON.stringify(c));
+  // Keep one command per open order available so every reservation can be closed.
+  check(book.requests.size + book.openOrders.size <= LIMIT, 'Merchant journal capacity reached. Export the journal.');
+}
+
+function replay(state) {
+  fields(state, ['version', 'events']);
+  check(state.version === 2 && Array.isArray(state.events) && state.events.length <= LIMIT,
+    'Invalid merchant journal version or length.');
+  const book = opening();
+  for (const raw of state.events) {
+    const c = command(raw);
+    check(!book.requests.has(c.requestId), 'Duplicate request ID in merchant journal.');
+    apply(book, c);
+  }
+  return book;
+}
+
+export function merchantEventLimit() { return LIMIT; }
+
+export function merchantState() { return {version: 2, events: []}; }
+
+export function merchantApply(state, input) {
+  const book = replay(state);
+  const c = command(input);
+  if (book.requests.has(c.requestId)) {
+    check(book.requests.get(c.requestId) === JSON.stringify(c), 'Request ID reused with different details.');
+    return state;
+  }
+  apply(book, c);
+  return {version: 2, events: [...state.events, c]};
+}
+
+// Compare postings with receipts and physical counts per SKU and per order.
+// A globally balanced transfer must not hide a misallocated receipt or unit.
+function reconcile(book) {
+  const issues = [];
+  const stock = new Map();
+  const money = new Map();
+  const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
+  for (const p of book.entries) {
+    if (p.sku) {
+      const balance = stock.get(p.sku) ?? {onHand: 0, reserved: 0, sold: 0};
+      balance.onHand += p.deltaOnHand;
+      balance.reserved += p.deltaReserved;
+      if (p.kind === 'fulfil') balance.sold -= p.deltaOnHand;
+      stock.set(p.sku, balance);
+    }
+    if (p.orderId) {
+      const balance = money.get(p.orderId) ?? {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
+      for (const key of Object.keys(totals)) {
+        balance[key] += p[key];
+        totals[key] += p[key];
+      }
+      money.set(p.orderId, balance);
+    }
+  }
+  const allocations = new Map();
+  for (const order of book.orders.values()) {
+    const active = book.openOrders.has(order);
+    const sold = order.status === 'completed';
+    for (const line of order.lines) {
+      const a = allocations.get(line.sku) ?? {reserved: 0, sold: 0};
+      if (active) a.reserved += line.quantity;
+      if (sold) a.sold += line.quantity;
+      allocations.set(line.sku, a);
+    }
+    const actual = money.get(order.id);
+    const total = order.totalCents;
+    if (!actual || actual.fundedCents !== total || actual.heldCents !== (active ? total : 0) ||
+      actual.paidCents !== (sold ? total : 0) || actual.refundedCents !== (!active && !sold ? total : 0))
+      issues.push('Money mismatch for ' + order.id);
+  }
+  for (const item of book.catalog.values()) {
+    const movements = stock.get(item.sku);
+    const a = allocations.get(item.sku);
+    if (['onHand','reserved','sold'].some(k => (movements?.[k] ?? 0) !== item[k]) ||
+      item.reserved !== (a?.reserved ?? 0) || item.sold !== (a?.sold ?? 0) || item.onHand < item.reserved)
+      issues.push('Inventory mismatch for ' + item.sku);
+  }
+  return {ok: issues.length === 0, ...totals, issues};
+}
+
+export function merchantView(state) {
+  const book = replay(state);
+  const catalog = Array.from(book.catalog.values(), item => ({...item, available: item.onHand - item.reserved}));
+  return {now: book.now, catalog, orders: [...book.orders.values()], entries: book.entries,
+    reconciliation: reconcile(book)};
+}

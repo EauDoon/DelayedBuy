@@ -1,12 +1,49 @@
-<p align="center"><img src=".github/assets/banner.svg" alt="DelayedBuy. A browser simulation of a 24-hour reservation for one fictional lamp: a shopper requests the displayed price, a simulated merchant accepts and holds the unit, and a return, cancellation or expiry releases it. No purchase is created. Shown as a lamp under a glass dome while 24 hour marks light around it, then the dome lifts." width="100%"></p>
+# DelayedBuy 2.0
 
-# delayedbuy
+[Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to run a fictional shop in your browser. Receive stock, reserve a shopper’s basket through a cooling-off period, and match every unit and simulated SGD cent to a receipt. All prices, inventory and funds are local fixtures. Two shopper labels and one merchant share this browser’s database.
+
+## Run a shop
+
+1. Open **Merchant sandbox → Operations**. The shop starts with one Arc lamp, four trays and six mugs. List another SKU, record a delivery with its reason, or adjust a price.
+2. Switch to **Shop**, choose Shopper A or B and enter quantities. **Review basket** shows the quoted terms. **Reserve basket** allocates every requested unit and the exact demo principal together. A changed price, insufficient stock or changed clock requires a fresh review.
+3. Choose **Operations → Advance clock** to pass the cooling period. Return to **Shop → Complete purchase** to turn the held units into sold stock and pay the merchant. A shopper can cancel an open receipt. The merchant can release one from the queue. Both release the units and refund the principal.
+4. Advance to the expiry deadline to test an unattended order. The clock starts at 12 January 2026, 02:00 UTC and moves only on an operator action. The shopper may complete from the end of cooling until 24 hours later. At that deadline, expiry wins.
+5. Open **Journal** to reconcile stock and money, then **Download audit JSON** for all commands, postings and receipts. Close and reopen the same browser profile at the same origin to resume the shop.
+
+From a checkout, run `python3 -m http.server 4173 --bind 127.0.0.1` and open [the local shop](http://127.0.0.1:4173/#sandbox). The [standalone HTML](https://github.com/EauDoon/DelayedBuy/raw/refs/heads/main/downloads/delayedbuy-demo.html) also bundles the sandbox. IndexedDB must be available for merchant writes. For consistent storage when using the download, serve the file at a fixed loopback address.
+
+### V2 scope and acceptance
+
+Previously, a one-unit reservation and a separate funded checkout demonstrated different halves of an order. The V2 shop combines basket, price terms, available inventory, deadlines, fulfilment and financial reconciliation in the same transaction history.
+
+| Product change | Evidence in the automated release checks |
+| --- | --- |
+| SKU catalog and pricing | List and reprice a desk while an existing basket keeps the original unit price. |
+| Stock receiving and write-downs | Receive three desks with a movement reason. Reject an adjustment that consumes reserved units. |
+| Multi-item basket and quote review | Review two desks and one mug for S$75. Reject stale clock or price terms. |
+| Atomic allocation across shoppers | Reject a short line without allocating any other line. Race separate tabs for the last lamp. |
+| Cooling-off control | Reject early completion and permit the owning shopper to complete at the opening instant. |
+| Unattended expiry | Sweep multiple deadlines in order and refund each hold once at its recorded deadline. |
+| Simulated fulfilment and settlement | Convert reserved units to sold and post payment at the original basket total after repricing. |
+| Customer and merchant resolution | Cancel from a shopper receipt or release from the operator queue and reconcile the refund. |
+| Operator queue | Inspect open reservations ordered by expiry, control the shared clock and release a selected order. |
+| Append-only audit and export | Download command history, unit movements and money postings with receipt and request identifiers. |
+| Reconciliation | Check each receipt and SKU. Four browser orders reconcile S$348 funded to S$75 paid and S$273 refunded. |
+| Restart and recovery | Close Chromium and recover the identical audit in a fresh process. Refuse invalid journal data and conflicting retried requests. |
+
+`node --test tests/merchant.test.mjs` exercises the model and its bounds. `python3 tests/merchant_browser.py` exercises the packaged shop, restart, concurrency and corrupted storage. The standard Chromium release suite also runs this journey. Set `CHROMIUM_BIN` to the browser executable when needed.
+
+### Migration and operating limits
+
+V2 uses a separate IndexedDB database, `delayedbuy.merchant.v2`. Refresh once if your browser still shows the V1 navigation. The original customer, merchant, reservation, capacity and report routes still read their own data. Existing v1.1 and v1.2 saves keep their original terms. A new V2 shop starts from the three fictional SKUs. Unsubmitted baskets are transient. The persisted journal supports 100 catalog items, 12 distinct lines per basket and 1,000 accepted commands. It reserves enough space to cancel open orders. At capacity, export the full journal for your records. A separate browser profile provides a fresh shop. Clearing site data also clears other demos on that origin.
+
+## Earlier rehearsals
 
 Rehearse a 24-hour reservation for **one fictional Arc table lamp**. Shopper A or B requests the displayed SGD price with S$0 due. A simulated merchant reviews the request and can agree to hold the unit at that price. The 24 hours start at acceptance. Returning records a decision and releases the unit. The rehearsal creates no purchase.
 
 **Simulation only.** The two shopper labels, merchant decisions and unit are fixtures stored in this browser. No personal details, merchant agreement, live inventory, payment or external service is involved.
 
-## Start here
+### Start the one-lamp rehearsal
 
 DelayedBuy is a static browser demo of a shop holding one item at a fixed price for 24 hours while the shopper decides. It is for people who want to try that reservation flow, or read its state machine, without a server, an account or a payment.
 

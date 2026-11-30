@@ -1,0 +1,299 @@
+import { readMerchant, changeMerchant, subscribeMerchant } from './merchant-store.mjs';
+
+const sgd = new Intl.NumberFormat('en-SG', { style: 'currency', currency: 'SGD', currencyDisplay: 'code' });
+const clock = new Intl.DateTimeFormat('en-GB', {
+  day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+});
+const desks = ['Shop', 'Operations', 'Journal'];
+const statuses = { cooling: 'Cooling off', ready: 'Ready to complete', completed: 'Completed', cancelled: 'Cancelled', expired: 'Expired' };
+
+function esc(value) {
+  return String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+}
+function money(cents) { return sgd.format(cents / 100); }
+function stamp(ms) { return clock.format(ms) + ' UTC'; }
+function action(label, attributes, primary = false) {
+  return '<button type="button" class="btn ' + (primary ? 'black' : 'outline') + '" ' + attributes + '>' + label + '</button>';
+}
+function submit(label) { return '<button type="submit" class="btn black">' + label + '</button>'; }
+function options(values, selected) {
+  return values.map(([value, label]) => '<option value="' + esc(value) + '"' +
+    (String(value) === String(selected) ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
+}
+function hoursOptions(value) { return options([1, 24, 48].map(h => [h, h + (h === 1 ? ' hour' : ' hours')]), value); }
+function table(headings, rows) {
+  return '<div class="sb-scroll" tabindex="0" role="region" aria-label="' + esc(headings[0]) + ' table"><table><thead><tr>' +
+    headings.map(h => '<th scope="col">' + h + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map(cells => '<tr>' + cells.map(cell => '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+}
+function lineSummary(lines) {
+  return lines.map(l => esc(l.quantity) + ' × ' + esc(l.name) + ' @ ' + money(l.priceCents)).join('<br>');
+}
+function receipt(order, operator) {
+  const open = order.status === 'cooling' || order.status === 'ready';
+  const target = 'data-order="' + esc(order.id) + '"';
+  const cancel = open ? action(operator ? 'Release reservation' : 'Cancel reservation', 'data-sb="cancel" ' + target) : '';
+  const complete = !operator && open ? action('Complete purchase', 'data-sb="complete" ' + target +
+    (order.status === 'ready' ? '' : ' disabled'), true) : '';
+  return '<article class="sb-receipt" data-receipt="' + esc(order.id) + '"><div class="sb-receipt-head"><h3>Shopper ' + esc(order.shopper) +
+    ' · ' + money(order.totalCents) + '</h3><strong>' + esc(statuses[order.status]) + '</strong></div><p class="sb-ref">Receipt ' +
+    esc(order.id) + '</p><p>' + lineSummary(order.lines) + '</p><dl class="sb-dates"><div><dt>Reserved</dt><dd>' +
+    stamp(order.createdAt) + '</dd></div><div><dt>Ready</dt><dd>' + stamp(order.readyAt) + '</dd></div><div><dt>Expires</dt><dd>' +
+    stamp(order.expiresAt) + '</dd></div></dl>' + (open ? '<div class="sb-buttons">' + complete + cancel + '</div>' :
+      '<p>Closed ' + stamp(order.closedAt) + ' by ' + esc(order.closedBy) + '.</p>') + '</article>';
+}
+function shop(view, shopper, cooling, basket, quote) {
+  const catalog = view.catalog.map(p => [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.available,
+    '<input id="sb-qty-' + esc(p.sku) + '" data-quantity="' + esc(p.sku) + '" aria-label="Quantity for ' + esc(p.name) +
+    '" type="number" min="0" max="99" step="1" value="' + esc(basket.get(p.sku) || 0) + '">']);
+  const orders = view.orders.filter(o => o.shopper === shopper).reverse();
+  return '<section class="panel"><h2>Shop the catalog</h2><form id="sb-basket"><div class="sb-fields"><label>Shopper <select id="sb-shopper">' +
+    options([['A', 'Shopper A'], ['B', 'Shopper B']], shopper) + '</select></label><label>Cooling-off period <select id="sb-hours">' +
+    hoursOptions(cooling) + '</select></label></div>' + table(['Item', 'Unit price', 'Available', 'Quantity'], catalog) +
+    submit('Review basket') + '</form><div id="sb-quote">' + quoteHtml(quote) + '</div></section><section class="panel" id="sb-receipts"><h2>Receipts for Shopper ' +
+    esc(shopper) + '</h2>' + (orders.length ? orders.map(o => receipt(o, false)).join('') : '<p>No reservations yet.</p>') + '</section>';
+}
+function quoteHtml(quote) {
+  if (!quote) return '';
+  const amount = quote.lines.reduce((sum, l) => sum + l.priceCents * l.quantity, 0);
+  return '<div class="sb-quote"><h3>Review your reservation</h3><p>' + lineSummary(quote.lines) + '</p><p><strong>' + money(amount) +
+    ' in demo funds</strong> and the listed units will be held for Shopper ' + quote.shopper + '. You can complete after ' + quote.coolingHours +
+    (quote.coolingHours === 1 ? ' simulated hour' : ' simulated hours') + '. An uncompleted reservation expires 24 hours later with a full simulated refund.</p>' +
+    '<p>Ready ' + stamp(quote.quotedAt + quote.coolingHours * 3_600_000) + ' · Expires ' +
+    stamp(quote.quotedAt + (quote.coolingHours + 24) * 3_600_000) + '</p>' +
+    action('Reserve basket', 'data-sb="reserve"', true) + '</div>';
+}
+function operations(view) {
+  const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
+  const priceInput = ' type="number" min="0.01" max="100000" step="0.01" required';
+  const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Available', 'Sold'], view.catalog.map(p =>
+    [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.onHand, p.reserved, p.available, p.sold]));
+  const open = view.orders.filter(o => o.status === 'cooling' || o.status === 'ready').sort((a,b) => a.expiresAt - b.expiresAt);
+  return '<section class="panel"><h2>Inventory</h2>' + stock + '<div class="sb-grids"><form id="sb-stock"><h3>Adjust stock</h3>' +
+    '<label>Item <select id="sb-stock-sku">' + skuOptions + '</select></label><label>Units received (+) or written off (−) <input id="sb-stock-delta" type="number" min="-1000" max="1000" step="1" required></label>' +
+    '<label>Movement reason <input id="sb-stock-reason" maxlength="80" required placeholder="e.g. Delivery received"></label>' + submit('Record movement') +
+    '</form><form id="sb-reprice"><h3>Reprice an item</h3><label>Item <select id="sb-price-sku">' + skuOptions + '</select></label>' +
+    '<label>New unit price (SGD) <input id="sb-price"' + priceInput + '></label><p>Reserved baskets keep their original prices.</p>' + submit('Update price') +
+    '</form><form id="sb-list"><h3>List a new item</h3><label>SKU <input id="sb-new-sku" maxlength="24" required placeholder="e.g. VASE"></label>' +
+    '<label>Item name <input id="sb-new-name" maxlength="80" required></label><label>Unit price (SGD) <input id="sb-new-price"' + priceInput + '></label>' +
+    submit('List item') + '</form></div></section><section class="panel" id="sb-queue"><h2>Open reservations</h2><p>Earliest expiry first. Releasing a reservation returns its stock and demo funds.</p>' +
+    (open.length ? open.map(o => receipt(o, true)).join('') : '<p>Queue empty.</p>') + '</section>' +
+    '<section class="panel"><h2>Simulation clock</h2><p>Time moves only when you advance it. All shoppers share this clock.</p>' +
+    '<form id="sb-clock" class="sb-fields"><label>Advance by <select id="sb-advance">' + hoursOptions(1) + '</select></label>' + submit('Advance clock') + '</form></section>';
+}
+function journal(view) {
+  const rec = view.reconciliation;
+  const amounts = ['funded', 'held', 'paid', 'refunded'];
+  const totals = amounts.map(k => '<div><dt>' + k + '</dt><dd>' + money(rec[k + 'Cents']) + '</dd></div>').join('');
+  const entries = view.entries.slice(-100).reverse().map(p => [p.seq, stamp(p.at), esc(p.kind) +
+    (p.reason ? '<small>' + esc(p.reason) + '</small>' : ''), esc(p.orderId ?? '—'), esc(p.sku ?? '—'), p.deltaOnHand, p.deltaReserved,
+    ...amounts.map(k => money(p[k + 'Cents']))]);
+  const events = view.journal.events;
+  const commands = events.slice(-50).map((event, i, tail) =>
+    [events.length - tail.length + i + 1, esc(event.type), esc(event.requestId), esc(event.sku ?? event.orderId ?? event.shopper ?? '—')]).reverse();
+  return '<section class="panel" id="sb-reconcile"><h2>Reconciliation</h2><p><strong>' + (rec.ok ? 'Balanced' : 'Needs review') +
+    '</strong> · ' + view.catalog.length + ' items, ' + view.orders.length + ' receipts, ' + view.entries.length +
+    ' postings.</p><dl class="sb-totals">' + totals + '</dl><p>Funded equals held plus paid plus refunded. Reserved and sold units are checked against each item’s receipts.</p>' +
+    rec.issues.map(i => '<p>' + esc(i) + '</p>').join('') + action('Download audit JSON', 'data-sb="export"') +
+    '</section><section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
+    ' inventory and money postings. The download covers the entire journal.</p>' +
+    table(['Entry', 'Time', 'Movement', 'Receipt', 'SKU', 'On-hand Δ', 'Reserved Δ', 'Funded Δ', 'Held Δ', 'Paid Δ', 'Refunded Δ'], entries) +
+    '</section><section class="panel"><h2>Accepted commands</h2><p>Showing the latest ' + commands.length + ' of ' +
+    events.length + '. The download includes every command and its full parameters in replay order.</p>' +
+    (commands.length ? table(['Sequence', 'Command', 'Request ID', 'Item / receipt / shopper'], commands) : '<p>No commands recorded yet.</p>') + '</section>';
+}
+
+
+function newRequestId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+function asCents(value) {
+  if (!/^\d+(\.\d{1,2})?$/.test(value)) throw new Error('Enter an SGD amount with up to two decimal places.');
+  const [whole, part = ''] = value.split('.');
+  return Number(whole) * 100 + Number(part.padEnd(2, '0'));
+}
+function downloadAudit(view) {
+  const packet = { schema: 'delayedbuy-merchant-audit/v2', currency: 'SGD', moneyUnit: 'cents', ...view };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(packet, null, 2) + '\n'], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'delayedbuy-merchant-audit.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function mountMerchant(main) {
+  const shell = document.createElement('div');
+  shell.className = 'frame workspace sb-workspace';
+  shell.innerHTML = '<a class="backlink" href="#home">← Home</a><header class="sb-heading"><div><h1>Merchant sandbox</h1>' +
+    '<p class="intro">Reserve a basket with demo funds, manage the store and reconcile its books in this browser.</p></div>' +
+    '<div class="sb-time"><span>Simulation time</span><strong id="sb-now">Opening store…</strong></div></header>' +
+    '<div class="sb-desks" role="group" aria-label="Choose a workspace">' +
+    desks.map(d => action(d, 'disabled data-desk="' + d + '"')).join('') + '</div>' +
+    '<p id="sb-message" role="status" aria-live="polite"></p><div id="sb-content"></div>';
+  main.replaceChildren(shell);
+
+  const by = id => shell.querySelector('#' + id);
+  const content = by('sb-content');
+  const message = by('sb-message');
+  const baskets = { A: new Map(), B: new Map() };
+  let view, quote, desk = 'Shop', shopper = 'A', cooling = 24;
+  let active = true, busy = false, epoch = 0;
+  function showMessage(text) { message.textContent = text; }
+
+  function setInteractive(enabled) {
+    content.inert = !enabled;
+    shell.querySelectorAll('[data-desk]').forEach(b => { b.disabled = !enabled; });
+  }
+
+  function draw(preserveFields = false) {
+    if (!active || !view) return;
+    const focus = document.activeElement;
+    const focusedId = content.contains(focus) ? focus.id : '';
+    const saved = preserveFields && desk === 'Operations' ?
+      Array.from(content.querySelectorAll('input,select'), el => [el.id, el.value]) : [];
+    by('sb-now').textContent = stamp(view.now);
+    shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
+    content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote) :
+      desk === 'Operations' ? operations(view) : journal(view);
+    for (const [id, value] of saved) if (by(id)) by(id).value = value;
+    if (focusedId) by(focusedId)?.focus({ preventScroll: true });
+  }
+  function unavailable(error) {
+    view = null;
+    setInteractive(false);
+    content.replaceChildren();
+    by('sb-now').textContent = 'Store unavailable';
+    showMessage(error.message || 'The merchant store could not be opened.');
+  }
+  async function refresh() {
+    if (!active || busy) return;
+    const run = ++epoch;
+    try {
+      const current = await readMerchant();
+      if (!active || run !== epoch) return;
+      // Focus/visibility notifications can arrive with no changes.
+      if (view && JSON.stringify(view.journal) === JSON.stringify(current.journal)) return;
+      view = current;
+      setInteractive(true);
+      draw(true);
+    } catch (error) { if (active && run === epoch) unavailable(error); }
+  }
+  async function commit(command, success) {
+    if (busy || !view) return;
+    busy = true;
+    setInteractive(false);
+    ++epoch;
+    shell.setAttribute('aria-busy', 'true');
+    try {
+      const current = await changeMerchant(command);
+      if (!active) return;
+      view = current;
+      if (command.type === 'checkout') {
+        baskets[command.shopper].clear();
+        quote = null;
+      }
+      draw();
+      showMessage(success);
+    } catch (error) {
+      if (!active) return;
+      quote = null;
+      try {
+        view = await readMerchant();
+        if (!active) return;
+        draw(true);
+        showMessage(error.message || 'The change could not be saved.');
+      } catch (readError) { if (active) unavailable(readError); }
+    } finally {
+      busy = false;
+      setInteractive(Boolean(view));
+      shell.removeAttribute('aria-busy');
+      // A peer may have committed while this write was in flight.
+      if (active) refresh();
+    }
+  }
+  function review() {
+    const lines = view.catalog.filter(p => Number(baskets[shopper].get(p.sku)) > 0).map(p => {
+      const quantity = Number(baskets[shopper].get(p.sku));
+      if (quantity > p.available) throw new Error('Only ' + p.available + ' units of ' + p.name + ' are available.');
+      return { sku: p.sku, name: p.name, quantity, priceCents: p.priceCents };
+    });
+    if (!lines.length || lines.length > 12) throw new Error('Choose between one and twelve different items.');
+    quote = { requestId: newRequestId(), quotedAt: view.now, shopper, coolingHours: cooling, lines };
+    by('sb-quote').innerHTML = quoteHtml(quote);
+    shell.querySelector('[data-sb="reserve"]').focus();
+    showMessage('Review the prices and deadlines, then reserve your basket.');
+  }
+  function clearQuote() {
+    quote = null;
+    by('sb-quote')?.replaceChildren();
+    showMessage('');
+  }
+  shell.addEventListener('input', event => {
+    if (event.target.hasAttribute('data-quantity')) {
+      baskets[shopper].set(event.target.dataset.quantity, event.target.value);
+      clearQuote();
+    }
+  });
+  shell.addEventListener('change', event => {
+    if (event.target.id === 'sb-shopper') {
+      shopper = event.target.value;
+      clearQuote();
+      draw();
+    } else if (event.target.id === 'sb-hours') {
+      cooling = Number(event.target.value);
+      clearQuote();
+    }
+  });
+  shell.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button || button.disabled || busy || !view) return;
+    if (button.dataset.desk) {
+      desk = button.dataset.desk;
+      showMessage('');
+      draw();
+      return;
+    }
+    const kind = button.dataset.sb;
+    if (kind === 'reserve' && quote) {
+      const { lines, ...terms } = quote;
+      commit({ type: 'checkout', ...terms, lines: lines.map(({sku, quantity, priceCents}) => ({sku, quantity, priceCents})) },
+        'Basket reserved. Your receipt is below.');
+    } else if (kind === 'complete' || kind === 'cancel') {
+      commit({ type: kind, requestId: newRequestId(), orderId: button.dataset.order, actor: desk === 'Operations' ? 'merchant' : shopper },
+        kind === 'complete' ? 'Purchase completed with demo funds.' : 'Reservation released and demo funds refunded.');
+    } else if (kind === 'export') {
+      downloadAudit(view);
+      showMessage('Audit download prepared.');
+    }
+  });
+  shell.addEventListener('submit', event => {
+    event.preventDefault();
+    if (busy || !view) return;
+    const value = id => by(id).value;
+    const req = { requestId: newRequestId() };
+    try {
+      switch (event.target.id) {
+        case 'sb-basket': review(); break;
+        case 'sb-stock':
+          commit({ ...req, type: 'stock', sku: value('sb-stock-sku'), delta: Number(value('sb-stock-delta')), reason: value('sb-stock-reason').trim() },
+            'Stock movement recorded.');
+          break;
+        case 'sb-reprice':
+          commit({ ...req, type: 'price', sku: value('sb-price-sku'), priceCents: asCents(value('sb-price')) }, 'Catalog price updated.');
+          break;
+        case 'sb-list':
+          commit({ ...req, type: 'list', sku: value('sb-new-sku').trim().toUpperCase(),
+            name: value('sb-new-name').trim(), priceCents: asCents(value('sb-new-price')) }, 'Item listed. Record a stock receipt to make it available.');
+          break;
+        case 'sb-clock':
+          commit({ ...req, type: 'advance', hours: Number(value('sb-advance')) }, 'Simulation clock advanced.');
+          break;
+      }
+    } catch (error) { showMessage(error.message); }
+  });
+  const unsubscribe = subscribeMerchant(refresh);
+  refresh();
+  return () => { active = false; unsubscribe(); };
+}
