@@ -1,4 +1,6 @@
-import { readMerchant, changeMerchant, subscribeMerchant } from './merchant-store.mjs';
+import { merchantView } from '../core/merchant.mjs';
+import { buildMerchantAudit, readMerchantBackup, recoveryPlan, merchantBackupByteLimit } from '../core/recovery.mjs';
+import { readMerchant, changeMerchant, restoreMerchant, subscribeMerchant } from './merchant-store.mjs';
 
 const sgd = new Intl.NumberFormat('en-SG', { style: 'currency', currency: 'SGD', currencyDisplay: 'code' });
 const clock = new Intl.DateTimeFormat('en-GB', {
@@ -81,7 +83,33 @@ function operations(view) {
     '<section class="panel"><h2>Simulation clock</h2><p>Time moves only when you advance it. All shoppers share this clock.</p>' +
     '<form id="sb-clock" class="sb-fields"><label>Advance by <select id="sb-advance">' + hoursOptions(1) + '</select></label>' + submit('Advance clock') + '</form></section>';
 }
-function journal(view) {
+function recoveryPanel(recovery) {
+  const picker = '<section class="panel" id="sb-recovery"><h2>Recover a journal</h2>' +
+    '<p>Choose a DelayedBuy V2 audit from this device. A recovery can append missing commands when the histories match.</p>' +
+    '<label for="sb-recovery-file">Audit JSON file</label><input type="file" id="sb-recovery-file" accept=".json,application/json">';
+  const cancel = action('Cancel preview', 'id="sb-recovery-cancel" data-sb="cancel-preview"');
+  let detail = '';
+  if (recovery?.loading) {
+    detail = '<p>Checking ' + esc(recovery.name) + '…</p>' + cancel;
+  } else if (recovery) {
+    const { plan, result } = recovery;
+    const next = result.reconciliation;
+    const open = result.orders.filter(o => ['ready', 'cooling'].includes(o.status));
+    const nextExpiry = open.reduce((first, o) => Math.min(first, o.expiresAt), Infinity);
+    const summary = plan.mode === 'identical' ? 'This journal is already present. No restore is needed.' :
+      plan.mode === 'new' ? 'This store has no accepted commands. Confirm to recover the saved journal.' :
+      'The saved journal continues the local history. Confirm to append its missing commands.';
+    detail = '<h3>Recovery preview</h3><p>' + esc(recovery.name) + ' · ' + summary + '</p>' +
+      '<p>Local history has ' + plan.existing + ' commands. The audit has ' + plan.incoming + ', with ' + plan.missing + ' to append.</p>' +
+      '<p>The recovered store contains ' + result.catalog.length + ' catalog items, ' + result.orders.length + ' receipts (' +
+      open.length + ' open), ' + result.entries.length + ' journal postings.</p><dl class="sb-totals">' +
+      ['funded','held','paid','refunded'].map(k => '<div><dt>' + k + '</dt><dd>' + money(next[k + 'Cents']) + '</dd></div>').join('') +
+      '</dl><p>Simulation time is ' + stamp(result.now) + (open.length ? '. The next reservation expires at ' + stamp(nextExpiry) : '') +
+      '</p><div class="sb-buttons">' + (plan.missing ? action('Confirm restore', 'id="sb-recovery-confirm" data-sb="restore"', true) : '') + cancel + '</div>';
+  }
+  return picker + '<div id="sb-recovery-preview" tabindex="-1">' + detail + '</div></section>';
+}
+function journal(view, recovery) {
   const rec = view.reconciliation;
   const amounts = ['funded', 'held', 'paid', 'refunded'];
   const totals = amounts.map(k => '<div><dt>' + k + '</dt><dd>' + money(rec[k + 'Cents']) + '</dd></div>').join('');
@@ -95,7 +123,7 @@ function journal(view) {
     '</strong> · ' + view.catalog.length + ' items, ' + view.orders.length + ' receipts, ' + view.entries.length +
     ' postings.</p><dl class="sb-totals">' + totals + '</dl><p>Funded equals held plus paid plus refunded. Reserved and sold units are checked against each item’s receipts.</p>' +
     rec.issues.map(i => '<p>' + esc(i) + '</p>').join('') + action('Download audit JSON', 'data-sb="export"') +
-    '</section><section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
+    '</section>' + recoveryPanel(recovery) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
     ' inventory and money postings. The download covers the entire journal.</p>' +
     table(['Entry', 'Time', 'Movement', 'Receipt', 'SKU', 'On-hand Δ', 'Reserved Δ', 'Funded Δ', 'Held Δ', 'Paid Δ', 'Refunded Δ'], entries) +
     '</section><section class="panel"><h2>Accepted commands</h2><p>Showing the latest ' + commands.length + ' of ' +
@@ -114,7 +142,7 @@ function asCents(value) {
   return Number(whole) * 100 + Number(part.padEnd(2, '0'));
 }
 function downloadAudit(view) {
-  const packet = { schema: 'delayedbuy-merchant-audit/v2', currency: 'SGD', moneyUnit: 'cents', ...view };
+  const packet = buildMerchantAudit(view);
   const url = URL.createObjectURL(new Blob([JSON.stringify(packet, null, 2) + '\n'], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
@@ -140,6 +168,13 @@ export function mountMerchant(main) {
   const baskets = { A: new Map(), B: new Map() };
   let view, quote, desk = 'Shop', shopper = 'A', cooling = 24;
   let active = true, busy = false, epoch = 0;
+  let recovery;
+  let selection = 0;
+
+  function discardPreview() {
+    selection++;
+    recovery = undefined;
+  }
   function showMessage(text) { message.textContent = text; }
 
   function setInteractive(enabled) {
@@ -156,11 +191,12 @@ export function mountMerchant(main) {
     by('sb-now').textContent = stamp(view.now);
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
     content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote) :
-      desk === 'Operations' ? operations(view) : journal(view);
+      desk === 'Operations' ? operations(view) : journal(view, recovery);
     for (const [id, value] of saved) if (by(id)) by(id).value = value;
     if (focusedId) by(focusedId)?.focus({ preventScroll: true });
   }
   function unavailable(error) {
+    discardPreview();
     view = null;
     setInteractive(false);
     content.replaceChildren();
@@ -175,25 +211,67 @@ export function mountMerchant(main) {
       if (!active || run !== epoch) return;
       // Focus/visibility notifications can arrive with no changes.
       if (view && JSON.stringify(view.journal) === JSON.stringify(current.journal)) return;
+      if (recovery?.expected && JSON.stringify(recovery.expected) !== JSON.stringify(current.journal)) {
+        discardPreview();
+        showMessage('Local history changed. Select the audit again to review a fresh preview.');
+      }
       view = current;
       setInteractive(true);
       draw(true);
     } catch (error) { if (active && run === epoch) unavailable(error); }
   }
-  async function commit(command, success) {
+  async function previewFile(file) {
+    discardPreview();
+    const selected = selection;
+    const isCurrent = () => active && selected === selection && desk === 'Journal';
+    if (!file) { draw(); return; }
+    try {
+      if (file.size > merchantBackupByteLimit()) throw new Error('Choose an audit of at most ' + merchantBackupByteLimit() / (1024 * 1024) + ' MiB.');
+      recovery = { name: file.name, loading: true };
+      showMessage('');
+      draw();
+      const rawText = await file.text();
+      if (!isCurrent()) return;
+      const backup = readMerchantBackup(rawText);
+      const result = merchantView(backup);
+      const current = await readMerchant();
+      if (!isCurrent()) return;
+      view = current;
+      const plan = recoveryPlan(current.journal, backup);
+      recovery = { name: file.name, backup, expected: current.journal, result, plan };
+      draw();
+      showMessage(plan.missing ? 'Audit validated. Review the recovery preview before confirming.' :
+        'The local journal already contains this complete history.');
+      by('sb-recovery-preview').focus({ preventScroll: true });
+    } catch (error) {
+      if (!isCurrent()) return;
+      discardPreview();
+      draw();
+      showMessage((error.message || 'Cannot preview this file.') +
+        ' Select a matching V2 audit. To recover a separate history, open the sandbox in a fresh browser profile.');
+    }
+  }
+
+  function commit(command, success) {
+    return writeChange(() => changeMerchant(command), success, () => {
+      if (command.type === 'checkout') {
+        baskets[command.shopper].clear();
+        quote = null;
+      }
+    });
+  }
+
+  async function writeChange(apply, success, after) {
     if (busy || !view) return;
     busy = true;
     setInteractive(false);
     ++epoch;
     shell.setAttribute('aria-busy', 'true');
     try {
-      const current = await changeMerchant(command);
+      const current = await apply();
       if (!active) return;
       view = current;
-      if (command.type === 'checkout') {
-        baskets[command.shopper].clear();
-        quote = null;
-      }
+      after();
       draw();
       showMessage(success);
     } catch (error) {
@@ -237,7 +315,9 @@ export function mountMerchant(main) {
     }
   });
   shell.addEventListener('change', event => {
-    if (event.target.id === 'sb-shopper') {
+    if (event.target.id === 'sb-recovery-file') {
+      previewFile(event.target.files[0]);
+    } else if (event.target.id === 'sb-shopper') {
       shopper = event.target.value;
       clearQuote();
       draw();
@@ -250,13 +330,24 @@ export function mountMerchant(main) {
     const button = event.target.closest('button');
     if (!button || button.disabled || busy || !view) return;
     if (button.dataset.desk) {
+      discardPreview();
       desk = button.dataset.desk;
       showMessage('');
       draw();
       return;
     }
     const kind = button.dataset.sb;
-    if (kind === 'reserve' && quote) {
+    if (kind === 'cancel-preview') {
+      discardPreview();
+      draw();
+      showMessage('Recovery preview cancelled.');
+      by('sb-recovery-file').focus();
+    } else if (kind === 'restore' && recovery?.plan?.missing) {
+      const { backup, expected, plan } = recovery;
+      discardPreview();
+      writeChange(() => restoreMerchant(backup, expected), 'Recovery complete. The local journal contains ' + plan.incoming +
+        (plan.incoming === 1 ? ' command.' : ' commands.'), () => { quote = null; });
+    } else if (kind === 'reserve' && quote) {
       const { lines, ...terms } = quote;
       commit({ type: 'checkout', ...terms, lines: lines.map(({sku, quantity, priceCents}) => ({sku, quantity, priceCents})) },
         'Basket reserved. Your receipt is below.');

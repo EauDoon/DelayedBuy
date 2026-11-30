@@ -1,5 +1,7 @@
 import { merchantState, merchantApply, merchantView, merchantEventLimit } from '../core/merchant.mjs';
 
+import { recoveryPlan } from '../core/recovery.mjs';
+
 const DB = 'delayedbuy.merchant.v2';
 const JOURNAL = 'journal';
 let opening;
@@ -45,9 +47,9 @@ function notifications() {
   return channel;
 }
 
-async function access(command) {
+async function access(transition) {
   const database = await openJournal();
-  const write = command !== undefined;
+  const write = transition !== undefined;
   return new Promise((resolve, reject) => {
     // Replay and append run in one transaction. Competing tabs see the winner's
     // stock allocation before they get to validate their own basket.
@@ -72,7 +74,7 @@ async function access(command) {
           row.continue();
           return;
         }
-        const next = write ? merchantApply(state, command) : state;
+        const next = write ? transition(state) : state;
         view = { ...merchantView(next), journal: next };
         for (let i = state.events.length; i < next.events.length; i++) {
           journal.add(next.events[i], i + 1);
@@ -96,8 +98,20 @@ async function access(command) {
 export function readMerchant() { return access(); }
 export function changeMerchant(command) {
   if (!command) return Promise.reject(new Error('A merchant command is required.'));
-  return access(command);
+  return access(state => merchantApply(state, command));
 }
+// Compare against the committed journal inside the same transaction that appends
+// the missing rows. A failed append rolls back the entire suffix.
+export function restoreMerchant(backupState, expectedState) {
+  return access(current => {
+    const plan = recoveryPlan(current, backupState);
+    if (plan.mode === 'identical') return current;
+    const reviewed = recoveryPlan(expectedState, current);
+    if (reviewed.mode !== 'identical') throw new Error('This shop changed after preview. Review the backup again.');
+    return backupState;
+  });
+}
+
 export function subscribeMerchant(refresh) {
   const target = notifications();
   const visible = () => { if (!document.hidden) refresh(); };

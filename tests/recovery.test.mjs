@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {merchantState, merchantApply, merchantView} from '../core/merchant.mjs';
+import {merchantBackupByteLimit, buildMerchantAudit, readMerchantBackup, recoveryPlan} from '../core/recovery.mjs';
+
+const empty = merchantState();
+const start = merchantView(empty).now;
+const first = merchantApply(empty, {type:'stock', requestId:'delivery', sku:'ARC', delta:3, reason:'Restock'});
+const buy = {type:'checkout', requestId:'basket', shopper:'A', lines:[{sku:'ARC',quantity:2,priceCents:18000}],
+  quotedAt:start,coolingHours:1};
+const second = merchantApply(first, buy);
+const tick = merchantApply(second, {type:'advance',requestId:'day',hours:24});
+const closed = merchantApply(tick, {type:'complete',orderId:'basket',actor:'A',requestId:'sold'});
+
+// The original exporter shipped in 4f5479a.
+function previousExport(state) {
+  return {schema:'delayedbuy-merchant-audit/v2', currency:'SGD', moneyUnit:'cents', ...merchantView(state), journal:state};
+}
+function reorder(value) {
+  if (Array.isArray(value)) return value.map(reorder);
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).reverse().map(([k,v]) => [k, reorder(v)]));
+  return value;
+}
+
+test('reads original V2 audit, including price terms, merchant funds and receipt, with reordered properties', () => {
+  const old = previousExport(closed);
+  const restored = readMerchantBackup(JSON.stringify(reorder(old)));
+  assert.deepEqual(restored, closed);
+  assert.deepEqual(buildMerchantAudit({...merchantView(restored),journal:restored}), old);
+  assert.deepEqual(merchantView(restored).reconciliation, {
+    ok:true, fundedCents:36000, heldCents:0, paidCents:36000, refundedCents:0, issues:[]});
+});
+
+test('rejects altered metadata, catalog, receipts, postings, reconciliation, clock and journal', () => {
+  const changes = [
+    a => { a.currency = 'USD'; }, a => { a.moneyUnit = 'dollars'; }, a => { a.schema = 'new-schema'; },
+    a => { delete a.orders; }, a => { a.extra = true; }, a => { a.catalog[0].available++; },
+    a => { a.orders[0].lines[0].priceCents++; }, a => { a.entries.pop(); },
+    a => { a.entries.reverse(); }, a => { a.reconciliation.paidCents--; }, a => { a.now++; },
+    a => { a.entries[1].memo = ''; }, a => { a.journal.events.at(-1).actor = 'B'; },
+    a => { a.journal.events[0].delta = 4; }, a => { a.journal.events.push(a.journal.events[0]); },
+  ];
+  for (const change of changes) {
+    const altered = structuredClone(previousExport(closed));
+    change(altered);
+    assert.throws(() => readMerchantBackup(JSON.stringify(altered)));
+  }
+});
+
+test('only an exact prefix may be extended; planning is read-only and a repeated import is a no-op', () => {
+  const unchanged = structuredClone(first);
+  assert.deepEqual(recoveryPlan(empty, empty), {existing:0,incoming:0,missing:0,mode:'identical'});
+  assert.deepEqual(recoveryPlan(empty, closed), {existing:0,incoming:4,missing:4,mode:'new'});
+  assert.deepEqual(recoveryPlan(reorder(first), closed), {existing:1,incoming:4,missing:3,mode:'extend'});
+  assert.deepEqual(unchanged, first);
+  const restored = {version:2, events:[...first.events, ...closed.events.slice(1)]};
+  assert.deepEqual(recoveryPlan(restored, reorder(closed)), {existing:4,incoming:4,missing:0,mode:'identical'});
+  assert.deepEqual(merchantView(restored), merchantView(closed));
+  assert.throws(() => recoveryPlan(closed, second), /ahead/);
+  const fork = merchantApply(empty, {...buy,lines:[{sku:'ARC',quantity:1,priceCents:18000}]});
+  assert.throws(() => recoveryPlan(fork, closed), /diverge at command 1/);
+  assert.throws(() => recoveryPlan({version:2,events:[null]}, closed));
+});
+
+test('rejects duplicate or escaped duplicate keys, missing syntax and deeply nested or oversized input', () => {
+  const text = JSON.stringify(previousExport(first));
+  assert.throws(() => readMerchantBackup(text.replace('"currency":"SGD"', '"currency":"USD","curr\\u0065ncy":"SGD"')), /Duplicate/);
+  assert.throws(() => readMerchantBackup(text.replace('"delta":3','"delta":9,"delta":3')), /Duplicate/);
+  for (const raw of ['null','[]','', '{"', '[}', '{"data":' + '['.repeat(100_000) + '1' + ']'.repeat(100_000) + '}'])
+    assert.throws(() => readMerchantBackup(raw));
+  assert.throws(() => readMerchantBackup('[' + '0,'.repeat(600_001) + '0]'), /too many/);
+  const limit = merchantBackupByteLimit();
+  assert.throws(() => readMerchantBackup(' '.repeat(limit + 1)), /32 MiB/);
+  assert.throws(() => readMerchantBackup('猫'.repeat(Math.floor(limit / 3) + 1)), /32 MiB/);
+});
+
+test('strings containing literal braces, brackets, quotes and escaped backslashes survive validation', () => {
+  const added = merchantApply(empty, {type:'list', requestId:'id', sku:'PAP', name:'paper "fold" {[]}: \u00a5\\',priceCents:12});
+  assert.deepEqual(readMerchantBackup(JSON.stringify(previousExport(added))), added);
+});
+
+test('restores a full 1,000-command V2 export with 12-line receipts and maximum-length escaped names', t => {
+  const events = [];
+  const lines = [];
+  const id = label => label.padEnd(80, '_');
+  const name = '\uD800'.repeat(80); // JSON.stringify escapes each unpaired surrogate to six bytes.
+  for (let i = 0; i < 12; i++) {
+    const sku = ('ITEM' + i).padEnd(24, 'X');
+    const priceCents = 10_000_000;
+    events.push({type:'list',requestId:id('list'+i),sku,name,priceCents});
+    events.push({type:'stock',requestId:id('receive'+i),sku,delta:1000,reason:name});
+    lines.push({sku,quantity:1,priceCents});
+  }
+  let now = start;
+  while (1000 - events.length >= 2) {
+    const count = Math.min(100, Math.floor((1000 - events.length) / 2));
+    for (let i = 0; i < count; i++)
+      events.push({...buy,requestId:id('basket'+events.length),quotedAt:now,lines});
+    events.push({type:'advance',requestId:id('tick'+events.length),hours:48});
+    now += 48 * 3_600_000;
+  }
+  if (events.length < 1000) events.push({type:'advance',requestId:'last',hours:1});
+  const state = {version:2,events};
+  const old = previousExport(state);
+  const text = JSON.stringify(old, null, 2) + '\n';
+  const size = Buffer.byteLength(text);
+  assert.equal(events.length, 1000);
+  assert.ok(size > 16 * 1024 * 1024 && size < merchantBackupByteLimit());
+  assert.deepEqual(readMerchantBackup(text), state);
+  t.diagnostic(size + ' bytes, ' + old.orders.length + ' receipts, ' + old.entries.length + ' postings');
+});

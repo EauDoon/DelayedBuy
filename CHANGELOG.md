@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 · 30 November 2026
+
+Merchant audits downloaded by V2.0 and V2.1 can now restore an empty browser shop or extend an exact prefix of its saved journal. The Journal desk validates the report against replayed commands and previews the resulting balances, receipts and deadlines before confirmation. All missing commands commit together. Identical files require zero writes. Older files, divergent histories and damaged reports preserve the current shop.
+
+The recovery acceptance uses separate browser profiles and a simulated interrupted write. Same-profile restart was already working in 2.0. Portable recovery was previously unavailable.
+
 ## 2.0.0 · 30 November 2026
 
 The local merchant sandbox joins catalog management, physical inventory, cooling-off checkout, order fulfilment and reconciliation in one simulated shop. Each accepted command is appended in an IndexedDB transaction. Resuming a saved shop replays the same receipt, unit and money history. The downloadable standalone includes the full shop.
