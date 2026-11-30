@@ -1,4 +1,4 @@
-# DelayedBuy 2.2
+# DelayedBuy 2.3
 
 [Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to run a fictional shop in your browser. Receive stock, reserve a shopper’s basket through a cooling-off period, and match every unit and simulated SGD cent to a receipt. All prices, inventory and funds are local fixtures. Two shopper labels and one merchant share this browser’s database.
 
@@ -11,6 +11,19 @@
 5. Open **Journal** to reconcile stock and money, then **Download audit JSON** for all commands, postings and receipts. Close and reopen the same browser profile at the same origin to resume the shop.
 
 From a checkout, run `python3 -m http.server 4173 --bind 127.0.0.1` and open [the local shop](http://127.0.0.1:4173/#sandbox). The [standalone HTML](https://github.com/EauDoon/DelayedBuy/raw/refs/heads/main/downloads/delayedbuy-demo.html) also bundles the sandbox. IndexedDB must be available for merchant writes. For consistent storage when using the download, serve the file at a fixed loopback address.
+
+### Reconcile a physical shelf count
+
+Use **Operations → Physical stocktake** to compare an actual count with the shop’s stock book. The older **Adjust stock** form records a known delivery or loss as a signed movement. A physical count records what was seen, including an observation that matched the book exactly.
+
+1. **Select each SKU’s count field before counting its units.** Include sellable stock held for shoppers. Exclude written-off units. A blank skips that SKU. Enter zero when the shelf has none. One count covers 1–12 distinct SKUs.
+2. Enter a note identifying the shelf or counting session, then **Review stocktake**. For each selected SKU the preview shows recorded on-hand stock, held units, observed count, variance and available stock after acceptance. Available stock equals the observed count minus held units.
+3. If the observed count falls below a live reservation, check the allocation and physically recount. The whole batch is blocked. If the stock history changes while counting, use **Recount** for that SKU and take a new observation. A delivery followed by an equal write-down still invalidates the original count. Movements on uncounted SKUs can proceed.
+4. **Confirm stocktake** appends the selected observations together. A zero-variance row remains in the record. Receipts, held units, paid balances and refunds keep their values. In **Journal → Stocktake history**, inspect the note, simulated time, covered SKUs and variances. The screen shows the latest 25 sessions. The audit download contains the full journal.
+
+The browser acceptance starts from an actual V2.2 shop download. Six mugs minus three fulfilled plus one sellable return leave four mugs on hand. A second, damaged return went to write-off. Two of the four mugs are held. Observing three mugs records a variance of −1 and leaves one available; observing all three trays records zero variance. The money book stays at SGD 177 funded, with SGD 60 held, SGD 69 paid and SGD 48 refunded. Counting only one mug blocks the batch, including a valid tray row.
+
+Reproduce with `node --test tests/stocktake.test.mjs` and `python3 tests/merchant_stocktake_browser.py`. The browser check also tests concurrent operators, an unchanged visible quantity after two opposing movements, restart, and a fresh-profile recovery from the count-bearing audit.
 
 ### Return part of a completed sale
 
@@ -32,7 +45,7 @@ For a reproducible example, the V2.1 browser fixture contains three mugs at SGD 
 
 The entire append runs in one IndexedDB transaction. If another tab changes the shop, review the file again. Storage failures roll back the append. Older files and divergent histories cannot replace local decisions. If the original database is damaged, keep it intact and use a fresh browser profile with a prior export. A missing backup cannot reconstruct data lost with the browser profile.
 
-Version 2.2 reads the audit files produced by 2.0 and 2.1. A history with no post-sale returns still exports the same V2 format. After its first post-sale return, an audit uses `delayedbuy-merchant-audit/v3` to describe quantities, dispositions and net payments. Use version 2.2 or later to reopen that shop or import its V3 audit. Refresh any tabs running an older build.
+Version 2.3 reads genuine V2 and V3 merchant audits. Histories with neither returns nor stocktakes keep the original V2 format. A shop with returns and no stocktakes exports V3. Once a stocktake is recorded, the download uses `delayedbuy-merchant-audit/v4` and needs version 2.3 or later. The V4 file includes count evidence and the stock history used to review it. Refresh tabs running an older build before continuing with that journal.
 
 Files stay on-device. Validation establishes internal consistency. A person can create a different, internally consistent fictional shop, so use a file you recognise. The input limit is 32 MiB. Recovery retains the existing 1,000-command capacity and clock rules. A full journal can be restored for inspection. The original V1 checkout and reservation records use their own stores.
 

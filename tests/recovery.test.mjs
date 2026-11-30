@@ -132,3 +132,26 @@ test('a genuine 2.1 standalone download keeps its V2 projections and return-bear
   next.orders[0].returnedCents++;
   assert.throws(() => readMerchantBackup(JSON.stringify(next)), /orders/);
 });
+
+test('a genuine V3 shop with returns and a hold acquires V4 physical count evidence', () => {
+  const file = readFileSync(new URL('./fixtures/merchant-audit-v2.2-stocktake.json', import.meta.url), 'utf8');
+  const previous = JSON.parse(file);
+  const journal = readMerchantBackup(file);
+  const before = merchantView(journal);
+  assert.deepEqual(buildMerchantAudit({...before,journal}), previous);
+  const lines = [['MUG',3],['TRAY',3]].map(([sku,counted]) => ({
+    sku, counted, expectedSeq: before.entries.findLast(entry => entry.sku === sku).seq,
+  }));
+  const next = merchantApply(journal, {type:'stocktake', requestId:'count-1', reason:'Shelf A', lines});
+  const audit = buildMerchantAudit({...merchantView(next), journal:next});
+  assert.equal(audit.schema, 'delayedbuy-merchant-audit/v4');
+  assert.deepEqual(audit.orders, previous.orders);
+  assert.deepEqual(audit.reconciliation, previous.reconciliation);
+  assert.deepEqual(readMerchantBackup(JSON.stringify(audit)), next);
+  for (const schema of ['delayedbuy-merchant-audit/v2', previous.schema])
+    assert.throws(() => readMerchantBackup(JSON.stringify({...audit,schema})), /schema/i);
+  const altered = structuredClone(audit);
+  altered.entries.at(-1).counted++;
+  assert.throws(() => readMerchantBackup(JSON.stringify(altered)), /entries/);
+  assert.throws(() => readMerchantBackup(JSON.stringify({...previous,schema:audit.schema})), /schema/i);
+});
