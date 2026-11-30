@@ -859,6 +859,7 @@ def main():
                 run.case(f'{rail} reserve, {decision}, refresh', rail_flow(rail, decision))
         run.case('Merchant totals and event filters reconcile across rails', merchant_reconciliation)
         run.case('Paired merchant rehearsal', merchant_rehearsal)
+        run.case('Capacity comparison, audit and export stay offline', capacity_journey, start_route='capacity')
         run.case('Keyboard navigation through checkout and confirmation', keyboard_flow)
         legacy_raw = json.dumps(v11_snapshot(), separators=(',', ':'))
         run.case('Saved v1.1 holds stay open across unlock and allow cancellation on both rails', saved_v11_decisions,
@@ -920,7 +921,9 @@ def main():
             loopback.case('Standalone scenario shortcut and offline CSV', report_shortcut)
             loopback.case('Standalone reservation lifecycle with no funded ledger', reservation_journey, start_route='reservation')
             loopback.case('Portable rehearsal map and independent report', rehearsal_map, start_route='map/policy')
+            loopback.case('Portable capacity lab', capacity_journey, start_route='capacity')
             report['standalone'] = {
+                'capacity_lab': loopback.cases[-1],
                 'file': standalone_path.name, 'sha256': hashlib.sha256(standalone_path.read_bytes()).hexdigest(),
                 'unexpected_request_attempts': file_mode.attempts + loopback.attempts,
                 'direct_file': file_mode.cases[0], 'loopback': loopback.cases[0],
@@ -933,7 +936,7 @@ def main():
     print(f'{passed}/{len(run.cases)} passed. Receipt: {OUTPUT}')
     if args.standalone:
         standalone = report['standalone']
-        required = ('loopback', 'without_storage', 'without_javascript', 'scenario_download', 'reservation', 'map')
+        required = ('loopback', 'without_storage', 'without_javascript', 'scenario_download', 'reservation', 'map', 'capacity_lab')
         direct = ('direct_file', 'direct_file_reservation', 'file_static_map')
         if any(standalone[key]['status'] == 'failed' for key in direct) or any(standalone[key]['status'] != 'passed' for key in required):
             return 1
@@ -1109,6 +1112,26 @@ def standalone_without_storage(page, base):
     act(page, 'cancel')
     expect(page.locator('#order-detail .action-help')).to_contain_text('original demo wallet')
     return {'in_memory_hold_and_refund': True}
+
+
+def capacity_journey(page, base):
+    expect(page.locator('#cap-results')).to_contain_text('FIFO with patience')
+    page.locator('#cap-preset').select_option('expiry')
+    page.locator('#cap-trace').fill('0,10,0\n1,1,3\n3,1,20')
+    expect(page.locator('#cap-download')).to_be_disabled()
+    page.locator('#cap-window').fill('10')
+    page.locator('#cap-run').click()
+    expect(page.locator('#cap-message')).to_have_text('3 simulated requests compared.')
+    with page.expect_download() as saved:
+        page.locator('#cap-download').click()
+    packet = json.loads(Path(saved.value.path()).read_text())
+    assert packet['simulationOnly'] and packet['delta']['accepted'] == 1
+    assert [r['status'] for r in packet['fifo']['rows']] == ['expired', 'wait expired', 'return']
+    page.locator('#cap-trace').fill('0,,1')
+    page.locator('#cap-run').click()
+    expect(page.locator('#cap-results')).to_be_empty()
+    expect(page.locator('#cap-download')).to_be_disabled()
+    return {'simulated_requests': 3, 'admission_delta': 1, 'invalid_input_export_blocked': True}
 
 
 def standalone_check(page, base):

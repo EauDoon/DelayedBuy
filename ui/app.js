@@ -1,3 +1,4 @@
+import { mountCapacity } from './capacity.mjs';
 import { applyAction, demoLedger, getView, validateLedger } from '../core/ledger.mjs';
 import { reportPage, reportResults } from './report.mjs';
 import { mountReservation } from './reservation.mjs';
@@ -16,7 +17,7 @@ const accountNames = { card_demo: 'Demo card', wallet_demo: 'Demo wallet', hold_
 const eventNames = { held: 'Hold funded', completed: 'Purchase completed', refunded: 'Principal returned' };
 const reportChoice = { basket:100, days:7, apr:4 };
 let navigationEpoch = 0;
-const pageNames = { map: 'Rehearsal map', reservation: '24-hour reservation', report:'The price of a pause', home: 'Sleep on it.', how: 'How it works', checkout: 'Start a demo hold', customer: 'Customer view', merchant: 'Merchant view' };
+const pageNames = { capacity: 'Capacity lab', map: 'Rehearsal map', reservation: '24-hour reservation', report:'The price of a pause', home: 'Sleep on it.', how: 'How it works', checkout: 'Start a demo hold', customer: 'Customer view', merchant: 'Merchant view' };
 const main = document.querySelector('#main');
 const feedback = document.querySelector('#feedback');
 const dialog = document.querySelector('#confirm-dialog');
@@ -162,7 +163,7 @@ function route() {
   return { page: name && Object.hasOwn(pageNames, name) ? name : 'home', id };
 }
 function usesFundedState(page) {
-  return !['reservation', 'map', 'report'].includes(page);
+  return !['reservation', 'map', 'report','capacity'].includes(page);
 }
 function statusOf(order) {
   if (order.eligible) return { key: 'ready', label: 'Ready to decide' };
@@ -360,6 +361,7 @@ function render() {
   }
   leaveReservation();
   if (page === 'map') { stopVisual = mountRehearsalMap(main, id); return; }
+  if (page === 'capacity') { mountCapacity(main); return; }
   if (page === 'report') { main.innerHTML = reportPage(reportChoice.basket, reportChoice.days, reportChoice.apr); return; }
   if (loadError) {
     main.innerHTML = '<div class="frame workspace"><section class="panel error-panel"><div class="kicker">Simulation</div><h1>Saved demo unavailable.</h1><p>The browser could not read the saved simulation. Reset the sample data to start again.</p>' + resetRow() + '</section></div>';

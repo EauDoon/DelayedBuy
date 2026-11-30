@@ -186,8 +186,8 @@ export function reservationView(state, wallNow = Date.now()) {
   const free = availableEvents(study, used);
   const history = {
     used, limit: EVENT_LIMIT, canRequest: free >= 3, canReprice: free >= 1,
-    advanceHours: [1, 24].filter(hours => free >= 1 ||
-      (study.active && study.now + hours * HOUR >= study.active.expiresAt)),
+    advanceHours: [1, 24].filter(hours => study.now + hours * HOUR <= LAST_DATE && (free >= 1 ||
+      (study.active && study.now + hours * HOUR >= study.active.expiresAt))),
     canRestart: free < 3 && study.outstanding.size === 0,
   };
   return { now: study.now, priceCents: study.priceCents, available: study.active ? 0 : 1, requests, metrics, history };
