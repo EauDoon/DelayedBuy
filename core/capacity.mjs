@@ -1,0 +1,54 @@
+// Offline planning units are integer minutes. Each request describes when it arrives,
+// how long it would need the unit AFTER allocation, and how long it will wait.
+function integer(value, min, max, label) {
+  if (!Number.isSafeInteger(value) || value < min || value > max) throw Error(label + ' must be an integer between ' + min + ' and ' + max + '.');
+}
+export function readDemand(text) {
+  if (typeof text !== 'string' || text.length > 12000) throw Error('Trace must be at most 12,000 characters.');
+  const lines = text.trim().split(/\r?\n/);
+  if (!text.trim() || lines.length > 200) throw Error('Enter 1–200 request lines.');
+  return lines.map((line, i) => {
+    const parts = line.split(',').map(v => v.trim());
+    if (parts.length !== 3 || parts.some(v => !/^\d{1,6}$/.test(v))) throw Error('Line ' + (i+1) + ': expected arrival, visit delay and patience in whole minutes.');
+    const [arrival, need, patience] = parts.map(Number);
+    integer(arrival,0,100800,'Arrival'); integer(need,1,10080,'Visit delay'); integer(patience,0,10080,'Patience');
+    return { id: i+1, arrival, need, patience };
+  });
+}
+export function runCapacity(trace, units, window, queue) {
+  integer(units,1,20,'Stock'); integer(window,1,10080,'Window');
+  if (typeof queue !== 'boolean') throw Error('Choose a queue policy.');
+  const requests = readDemand(trace).sort((a,b) => a.arrival-b.arrival || a.id-b.id);
+  const freeAt = Array(units).fill(0);
+  const rows = [];
+  let returns = 0, expiries = 0, turnedAway = 0, timedOut = 0, held = 0, waited = 0;
+  for (const r of requests) {
+    const unit = freeAt.indexOf(Math.min(...freeAt));
+    const start = Math.max(freeAt[unit],r.arrival);
+    const wait = start-r.arrival;
+    if (wait && (!queue || wait > r.patience)) {
+      const status = queue ? 'wait expired' : 'no stock';
+      if (queue) timedOut++; else turnedAway++;
+      rows.push({...r,unit:null,start:null,end:null,decisionAt:r.arrival+(queue?r.patience:0),status,wait:queue?r.patience:0}); continue;
+    }
+    // At the exact deadline the reservation expires, consistent with the rehearsal.
+    const returned = r.need < window;
+    const end = start + Math.min(window,r.need);
+    freeAt[unit] = end; held += end-start; waited += wait;
+    if (returned) returns++; else expiries++;
+    rows.push({...r,unit:unit+1,start,end,decisionAt:end,status:returned?'return':'expired',wait});
+  }
+  const first = requests[0].arrival, last = Math.max(...rows.map(r=>r.decisionAt));
+  const possible = units*(last-first);
+  return { units, window, queue, rows, first, last, accepted:returns+expiries, returns, expiries, turnedAway, timedOut,
+    heldUnitMinutes:held, availableUnitMinutes:possible, utilization:possible ? held/possible : null,
+    meanAcceptedWait:returns+expiries ? waited/(returns+expiries) : null };
+}
+export function compareCapacity(trace, units, window) {
+  const direct = runCapacity(trace,units,window,false), fifo = runCapacity(trace,units,window,true);
+  const windows = [...new Set([Math.max(1,Math.floor(window/2)),window,Math.min(10080,window*2)])].sort((a,b)=>a-b);
+  return {schema:'delayedbuy/capacity-study@1',simulationOnly:true,trace,units,window,
+    rules:'At a tie, earlier input lines are admitted first; release precedes admission. Waiting through the exact patience cutoff is allowed. A visit at the hold deadline is too late. No sales or payments.',
+    direct,fifo,delta:{accepted:fifo.accepted-direct.accepted,returns:fifo.returns-direct.returns},
+    sensitivity:windows.map(w=>{const r=runCapacity(trace,units,w,true);return {window:w,accepted:r.accepted,returns:r.returns,expired:r.expiries,heldUnitMinutes:r.heldUnitMinutes};})};
+}

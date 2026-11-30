@@ -108,3 +108,20 @@ The offline report uses `economics/sensitivity.csv` for its 64 card cases and `e
 GitHub Pages serves the prebuilt standalone from `main` at `/docs`. The release checks compare that file with the downloadable demo byte for byte.
 
 [Read the v1.0 baseline](https://github.com/EauDoon/DelayedBuy/tree/818fedf9ec625a8cb9513f318a713c38789df7e7).
+
+## Capacity lab: compare two reservation policies
+
+Open **Capacity lab** from navigation (or append `#capacity` to the local or published demo). This read-only study is separate from the actual one-unit, 24-hour rehearsal; editing it never changes reservations, inventory or checkout.
+
+1. Load rush, staggered, or expiry-heavy demand presets.
+2. Edit up to 200 request arrivals in a minute-based trace; input order breaks ties.
+3. Vary stock from 1 to 20 units.
+4. Vary the hold window from one minute to one week.
+5. Set each request's time to return after admission; a visit at the deadline is too late.
+6. Model individual queue patience, including zero-wait shoppers.
+7. Rehearse strict FIFO against rejecting new requests while all units are allocated.
+8. Inspect each request's unit, wait, allocation, final decision time and simulated outcome.
+9. Compare returns, expired holds, unserved requests, mean admitted wait and utilization, with explicit denominators.
+10. Compare shorter and longer hold windows on the same trace and export the full reproducible JSON study.
+
+These are deterministic fictional scenarios, not conversion estimates. The reservation clock also stops offering advance steps that exceed the supported date range.
