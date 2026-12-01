@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.0 · 1 December 2026
+
+Merchants can now record expected deliveries and receive them by packing slip. A single receipt records sellable and damaged quantities for multiple SKUs. A duplicate packing slip, stale review or invalid line preserves the entire previous delivery and shelf. The shop closes a fully received order automatically. When the shipment is short, the merchant can close it explicitly and leave the missing quantities and reason on record.
+
+V9 audits carry the expected quantities, each posted slip, remaining units and closure history. V2 through V8 exports retain their original format until a delivery is opened. The release checks restore a genuine 2.7 replacement receipt and verify that receiving stock preserves shopper funds, entitlements and the original shortage pause.
+
 ## 2.7.0 · 1 December 2026
 
 Shoppers can request an identical replacement for defective fulfilled units. Merchant acceptance records the damaged units received and written off, and issues the same quantity from available shelf stock. Reserved units and SKUs with an open shortage are protected. Confirmation checks the SKU revision from review, including intervening movements that bring the shelf back to its earlier count.

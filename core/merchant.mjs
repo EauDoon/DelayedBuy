@@ -12,6 +12,9 @@ const FIELDS = {
   list: ['sku', 'name', 'priceCents'],
   price: ['sku', 'priceCents'],
   stock: ['sku', 'delta', 'reason'],
+  openDelivery: ['actor', 'reference', 'lines'],
+  receiveDelivery: ['actor', 'deliveryId', 'expectedRevision', 'slip', 'lines'],
+  closeDelivery: ['actor', 'deliveryId', 'expectedRevision', 'reason'],
   stocktake: ['reason', 'lines'],
   shortage: ['sku', 'counted', 'expectedSeq', 'reason'],
   resolveShortage: ['sku', 'caseId', 'counted', 'expectedSeq', 'reason'],
@@ -42,6 +45,31 @@ function validSku(sku) { return typeof sku === 'string' && /^[A-Z][A-Z0-9_-]{0,2
 function validPrice(n) { return integer(n, 1, 10_000_000); }
 function label(s) { return typeof s === 'string' && s.length > 0 && s.length <= 80 && s === s.trim() && !/[\x00-\x1f\x7f]/.test(s); }
 
+function inboundReference(raw) {
+  check(typeof raw === 'string' && raw.length <= 80, 'Enter a delivery reference of 1 to 40 characters.');
+  const ref = raw.trim().replace(/ +/g, ' ').toUpperCase();
+  check(/^[A-Z0-9][A-Z0-9 ./_-]{0,39}$/.test(ref), 'Use letters, numbers, spaces, periods, slashes, hyphens or underscores in references.');
+  return ref;
+}
+
+function inboundLines(lines, opening) {
+  check(Array.isArray(lines) && lines.length >= 1 && lines.length <= 12, 'Choose 1 to 12 delivery lines.');
+  const seen = new Set();
+  return Array.from(lines, row => {
+    fields(row, opening ? ['sku', 'expected'] : ['sku', 'accepted', 'damaged']);
+    const {sku, expected, accepted, damaged} = row;
+    check(validSku(sku) && !seen.has(sku), 'Choose each delivery SKU only once.');
+    seen.add(sku);
+    if (opening) {
+      check(integer(expected, 1, 1000), 'Expect 1 to 1,000 whole units per SKU.');
+      return {sku, expected};
+    }
+    check(integer(accepted, 0, 1000) && integer(damaged, 0, 1000) &&
+      accepted + damaged > 0 && accepted + damaged <= 1000, 'Record 1 to 1,000 accepted or damaged units per receipt line.');
+    return {sku, accepted, damaged};
+  });
+}
+
 // Copy fields in canonical order so retries can compare equivalent JSON.
 function command(input) {
   check(input && typeof input.type === 'string' && Object.hasOwn(FIELDS, input.type), 'Unknown merchant command.');
@@ -55,6 +83,19 @@ function command(input) {
   if (c.type === 'stock') {
     check(integer(c.delta, -1000, 1000) && c.delta !== 0, 'Use a nonzero stock movement of up to 1,000 units.');
     check(label(c.reason), 'Give a stock movement reason of 1 to 80 characters.');
+  }
+  if (['openDelivery', 'receiveDelivery', 'closeDelivery'].includes(c.type)) {
+    check(c.actor === 'merchant', 'Only the merchant may manage inbound deliveries.');
+    if (c.type === 'openDelivery') {
+      c.reference = inboundReference(c.reference);
+      c.lines = inboundLines(c.lines, true);
+    } else {
+      check(validId(c.deliveryId) && integer(c.expectedRevision, 0, LIMIT), 'Review the current delivery revision.');
+      if (c.type === 'receiveDelivery') {
+        c.slip = inboundReference(c.slip);
+        c.lines = inboundLines(c.lines, false);
+      } else check(label(c.reason), 'Give a short-close reason of 1 to 80 characters.');
+    }
   }
   if (c.type === 'shortage' || c.type === 'resolveShortage') {
     check(integer(c.counted, 0, 100_000), 'Enter a whole physical count between 0 and 100,000 units.');
@@ -182,6 +223,7 @@ function post(book, kind, values) {
 
 function opening() {
   const book = {now: START, catalog: new Map(), orders: new Map(), requests: new Map(),
+    deliveries: new Map(), deliveryRefs: new Set(), openDeliveries: new Set(),
     pendingClaims: new Map(), entries: [], inventorySeq: new Map(), caseSeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
   for (const [sku, name, priceCents, count] of SEED) {
     book.catalog.set(sku, product(sku, name, priceCents, count));
@@ -396,6 +438,52 @@ function shortageCase(book, c) {
   }
 }
 
+function recordDelivery(book, c) {
+  if (c.type === 'openDelivery') {
+    check(!book.deliveryRefs.has(c.reference), 'This inbound reference has already been recorded.');
+    const lines = c.lines.map(({sku, expected}) => {
+      findProduct(book, sku);
+      return {sku, expected, accepted: 0, damaged: 0, remaining: expected};
+    });
+    book.deliveries.set(c.requestId, {id: c.requestId, reference: c.reference, openedAt: book.now,
+      status: 'open', revision: 0, closedAt: null, closeReason: null, lines, receipts: []});
+    book.deliveryRefs.add(c.reference);
+    book.openDeliveries.add(c.requestId);
+    return;
+  }
+  const delivery = book.deliveries.get(c.deliveryId);
+  check(delivery?.status === 'open', 'This inbound delivery is missing or already closed.');
+  check(delivery.revision === c.expectedRevision, 'The delivery changed. Review its outstanding quantities again.');
+  if (c.type === 'closeDelivery') {
+    delivery.status = 'closed-short';
+    delivery.closeReason = c.reason;
+  } else {
+    check(!delivery.receipts.some(r => r.slip === c.slip), 'This packing slip has already been recorded for the delivery.');
+    // Validate the whole receipt before changing any shelf or outstanding line.
+    const rows = c.lines.map(({sku, accepted, damaged}) => {
+      const line = delivery.lines.find(row => row.sku === sku);
+      check(line && accepted + damaged <= line.remaining, 'Receipt exceeds the outstanding quantity for ' + sku + '.');
+      const item = findProduct(book, sku);
+      check(item.onHand + accepted <= 100_000, 'Receipt would exceed the stock limit for ' + sku + '.');
+      return {line, item, accepted, damaged};
+    });
+    for (const {line, item, accepted, damaged} of rows) {
+      item.onHand += accepted;
+      line.accepted += accepted;
+      line.damaged += damaged;
+      line.remaining -= accepted + damaged;
+      post(book, 'inbound receipt', {sku: line.sku, deliveryId: delivery.id, slip: c.slip, accepted, damaged, deltaOnHand: accepted});
+    }
+    delivery.receipts.push({requestId: c.requestId, at: book.now, slip: c.slip, lines: c.lines});
+    if (delivery.lines.every(line => line.remaining === 0)) delivery.status = 'received';
+  }
+  delivery.revision++;
+  if (delivery.status !== 'open') {
+    delivery.closedAt = book.now;
+    book.openDeliveries.delete(delivery.id);
+  }
+}
+
 function apply(book, c) {
   book.requestId = c.requestId;
   switch (c.type) {
@@ -406,6 +494,11 @@ function apply(book, c) {
       break;
     case 'price':
       findProduct(book, c.sku).priceCents = c.priceCents;
+      break;
+    case 'openDelivery':
+    case 'receiveDelivery':
+    case 'closeDelivery':
+      recordDelivery(book, c);
       break;
     case 'stock': {
       const item = findProduct(book, c.sku);
@@ -476,9 +569,8 @@ function apply(book, c) {
     }
   }
   book.requests.set(c.requestId, JSON.stringify(c));
-  // Every outstanding reservation, shortage and return request must have room
-  // for its final decision, even if the rest of the journal is full.
-  check(book.requests.size + book.openOrders.size + book.openShortages.size + book.pendingClaims.size <= LIMIT,
+  // Leave a closing command for each open reservation, shortage, claim and delivery.
+  check(book.requests.size + book.openOrders.size + book.openShortages.size + book.pendingClaims.size + book.openDeliveries.size <= LIMIT,
     'Merchant journal capacity reached. Export the journal.');
 }
 
@@ -587,6 +679,7 @@ function reconcile(book) {
   const returnLines = new Map();
   const claimPostings = new Map();
   const exchangePostings = new Map();
+  const inboundPostings = new Map();
   const settlementMovements = new Map();
   const activeCases = new Map();
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
@@ -611,6 +704,14 @@ function reconcile(book) {
         p.counted < balance.reserved || p.deltaReserved !== 0 || p.orderId !== null ||
         p.fundedCents !== 0 || p.heldCents !== 0 || p.paidCents !== 0 || p.refundedCents !== 0))
         issues.push('Stocktake posting mismatch for ' + p.requestId + ' / ' + p.sku);
+      if (p.kind === 'inbound receipt') {
+        const rows = inboundPostings.get(p.requestId) ?? new Map();
+        if (rows.has(p.sku) || p.orderId !== null || p.deltaOnHand !== p.accepted ||
+          p.deltaReserved !== 0 || Object.keys(totals).some(k => p[k] !== 0))
+          issues.push('Invalid inbound posting for ' + p.requestId + ' / ' + p.sku);
+        rows.set(p.sku, p);
+        inboundPostings.set(p.requestId, rows);
+      }
       if (p.kind === 'exchange write-off' || p.kind === 'replacement issued') {
         const issuing = p.kind === 'replacement issued';
         const key = issuing ? 'replacementIssuedQuantity' : 'defectiveWrittenOffQuantity';
@@ -660,6 +761,31 @@ function reconcile(book) {
       money.set(p.orderId, balance);
     }
   }
+  for (const delivery of book.deliveries.values()) {
+    const sums = new Map();
+    for (const receipt of delivery.receipts) {
+      const postings = inboundPostings.get(receipt.requestId);
+      if (postings?.size !== receipt.lines.length) issues.push('Incomplete packing slip ' + receipt.slip);
+      for (const {sku, accepted, damaged} of receipt.lines) {
+        const posting = postings?.get(sku);
+        if (posting?.deliveryId !== delivery.id || posting?.slip !== receipt.slip || posting?.at !== receipt.at ||
+          posting?.accepted !== accepted || posting?.damaged !== damaged) issues.push('Inbound receipt mismatch for ' + receipt.slip + ' / ' + sku);
+        const sum = sums.get(sku) ?? {accepted: 0, damaged: 0};
+        sum.accepted += accepted;
+        sum.damaged += damaged;
+        sums.set(sku, sum);
+      }
+      inboundPostings.delete(receipt.requestId);
+    }
+    for (const line of delivery.lines) {
+      const sum = sums.get(line.sku);
+      if (line.accepted !== (sum?.accepted ?? 0) || line.damaged !== (sum?.damaged ?? 0) || line.remaining < 0 ||
+        line.expected !== line.accepted + line.damaged + line.remaining) issues.push('Inbound balance mismatch for ' + delivery.reference + ' / ' + line.sku);
+    }
+    if ((delivery.status === 'received') !== delivery.lines.every(line => line.remaining === 0) ||
+      (delivery.status === 'open') !== book.openDeliveries.has(delivery.id)) issues.push('Inbound status mismatch for ' + delivery.reference);
+  }
+  if (inboundPostings.size) issues.push('Inbound postings lack a matching delivery receipt.');
   const allocations = new Map();
   for (const order of book.orders.values()) {
     const active = book.openOrders.has(order);
@@ -740,5 +866,5 @@ export function merchantView(state) {
     return {...item, available: item.onHand - item.reserved};
   });
   return {now: book.now, catalog, orders: [...book.orders.values()], entries: book.entries,
-    reconciliation: reconcile(book)};
+    ...(book.deliveries.size ? {deliveries: [...book.deliveries.values()]} : {}), reconciliation: reconcile(book)};
 }
