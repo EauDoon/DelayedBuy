@@ -21,6 +21,8 @@ const FIELDS = {
   cancel: ['orderId', 'actor'],
   return: ['orderId', 'actor', 'sku', 'quantity', 'expectedReturned', 'disposition', 'reason'],
   requestReturn: ['orderId', 'actor', 'sku', 'quantity', 'expectedAvailable', 'reason'],
+  requestExchange: ['orderId', 'actor', 'sku', 'quantity', 'expectedAvailable', 'reason'],
+  decideExchange: ['actor', 'claimId', 'decision', 'expectedSeq', 'reason'],
   decideReturn: ['actor', 'claimId', 'decision', 'disposition', 'reason'],
   advance: ['hours'],
 };
@@ -104,17 +106,22 @@ function command(input) {
     check(['restock', 'write-off'].includes(c.disposition), 'Choose restock or write-off.');
     check(label(c.reason), 'Give a return reason of 1 to 80 characters.');
   }
-  if (c.type === 'requestReturn') {
+  if (c.type === 'requestReturn' || c.type === 'requestExchange') {
     check(integer(c.quantity, 1, 99), 'Request a positive whole quantity of up to 99 units.');
     check(integer(c.expectedAvailable, 0, 99), 'Invalid reviewed returnable quantity.');
     check(label(c.reason), 'Give a return request reason of 1 to 80 characters.');
   }
-  if (c.type === 'decideReturn') {
+  if (c.type === 'decideReturn' || c.type === 'decideExchange') {
     check(c.actor === 'merchant', 'Only the merchant may decide a return request.');
     check(validId(c.claimId), 'Invalid return request ID.');
     check(['accept', 'reject'].includes(c.decision), 'Choose accept or reject.');
-    check(c.decision === 'accept' ? ['restock', 'write-off'].includes(c.disposition) : c.disposition === null,
-      'Select a stock disposition only for an accepted return.');
+    if (c.type === 'decideExchange') {
+      check(c.decision === 'accept' ? Number.isSafeInteger(c.expectedSeq) && c.expectedSeq >= 0 : c.expectedSeq === null,
+        'Review the replacement stock revision for an acceptance.');
+    } else {
+      check(c.decision === 'accept' ? ['restock', 'write-off'].includes(c.disposition) : c.disposition === null,
+        'Select a stock disposition only for an accepted return.');
+    }
     check(label(c.reason), 'Give a decision reason of 1 to 80 characters.');
   }
   if (c.type === 'advance') check([1, 24, 48].includes(c.hours), 'Advance the simulation by 1, 24 or 48 hours.');
@@ -320,24 +327,49 @@ function requestReturn(book, c) {
   const claim = {id: c.requestId, orderId: order.id, shopper: c.actor, sku: c.sku, quantity: c.quantity,
     priceCents: line.priceCents, reason: c.reason, requestedAt: book.now, status: 'pending',
     decisionId: null, decidedAt: null, decisionReason: null, disposition: null, refundCents: 0};
+  if (c.type === 'requestExchange') claim.remedy = 'exchange';
   (order.returnRequests ??= []).push(claim);
   book.pendingClaims.set(claim.id, claim);
+}
+
+// The defective unit is already outside sellable stock. Writing it off leaves
+// on-hand unchanged. Shipping its replacement removes one unit per exchange.
+function exchangeLine(book, order, line, claim, c) {
+  const {id: claimId, sku, quantity} = claim;
+  const item = findProduct(book, sku);
+  check(c.expectedSeq === book.inventorySeq.get(sku), 'Inventory changed. Review replacement stock again.');
+  requireClearSku(sku, book.openShortages.get(sku));
+  check(item.onHand - item.reserved >= quantity, 'Insufficient available replacement stock.');
+  item.onHand -= quantity;
+  for (const target of [line, item]) {
+    target.replacementIssuedQuantity = (target.replacementIssuedQuantity ?? 0) + quantity;
+    target.defectiveWrittenOffQuantity = (target.defectiveWrittenOffQuantity ?? 0) + quantity;
+  }
+  const exchange = {requestId: c.requestId, claimId, at: book.now, sku, quantity, reason: c.reason};
+  (order.exchanges ??= []).push({...exchange, replacementIssuedQuantity: quantity, defectiveWrittenOffQuantity: quantity});
+  const movement = {orderId: order.id, claimId, sku, quantity, reason: c.reason};
+  post(book, 'exchange write-off', {...movement, expectedSeq: c.expectedSeq});
+  post(book, 'replacement issued', {...movement, deltaOnHand: -quantity});
 }
 
 function decideReturn(book, c) {
   const claim = book.pendingClaims.get(c.claimId);
   check(claim, 'The return request is missing or already decided.');
+  const exchange = c.type === 'decideExchange';
+  check(exchange === (claim.remedy === 'exchange'), 'Decision must match the shopper’s requested remedy.');
   const {orderId, sku, quantity} = claim;
-  const line = purchasedLine(book.orders.get(orderId), sku);
+  const order = book.orders.get(orderId);
+  const line = purchasedLine(order, sku);
   // Release this claim only. Other pending claims retain their entitlement.
   line.pendingReturnQuantity -= quantity;
   const accepted = c.decision === 'accept';
-  if (accepted) {
+  if (accepted && exchange) exchangeLine(book, order, line, claim, c);
+  if (accepted && !exchange) {
     returnLine(book, {orderId, sku, quantity, requestId: c.requestId, expectedReturned: line.returnedQuantity ?? 0,
       disposition: c.disposition, reason: c.reason}, claim.id);
   }
   Object.assign(claim, {status: accepted ? 'accepted' : 'rejected', decisionId: c.requestId, decidedAt: book.now,
-    decisionReason: c.reason, disposition: c.disposition, refundCents: accepted ? quantity * line.priceCents : 0});
+    decisionReason: c.reason, disposition: c.disposition ?? null, refundCents: accepted && !exchange ? quantity * line.priceCents : 0});
   book.pendingClaims.delete(claim.id);
 }
 
@@ -402,9 +434,11 @@ function apply(book, c) {
     case 'checkout':
       checkout(book, c);
       break;
+    case 'requestExchange':
     case 'requestReturn':
       requestReturn(book, c);
       break;
+    case 'decideExchange':
     case 'decideReturn':
       decideReturn(book, c);
       break;
@@ -491,14 +525,15 @@ function reconcileClaims(book, order, claimPostings, issues) {
     const line = order.lines.find(l => l.sku === claim.sku);
     const pending = claim.status === 'pending';
     const accepted = claim.status === 'accepted';
-    const amount = accepted && line ? claim.quantity * line.priceCents : 0;
+    const cashRefund = accepted && claim.remedy !== 'exchange';
+    const amount = cashRefund && line ? claim.quantity * line.priceCents : 0;
     const posting = claimPostings.get(claim.id);
     const receipt = receipts.get(claim.id);
     if (order.status !== 'completed' || !line || claim.shopper !== order.shopper || claim.orderId !== order.id ||
       line.priceCents !== claim.priceCents || claim.refundCents !== amount || pending !== book.pendingClaims.has(claim.id))
       issues.push('Return request mismatch for ' + claim.id);
     if (pending) pendingUnits.set(claim.sku, (pendingUnits.get(claim.sku) ?? 0) + claim.quantity);
-    if (accepted) {
+    if (cashRefund) {
       if (!posting || !receipt || posting.orderId !== order.id || posting.paidCents !== -amount ||
         posting.refundedCents !== amount || receipt.refundCents !== amount ||
         [posting, receipt].some(row => row.requestId !== claim.decisionId || row.sku !== claim.sku ||
@@ -513,6 +548,36 @@ function reconcileClaims(book, order, claimPostings, issues) {
   return pendingUnits;
 }
 
+// Check each accepted exchange against both physical postings and its receipt.
+// These are turnover counts: a replacement can itself later be exchanged.
+function reconcileExchanges(order, exchangePostings, issues) {
+  const bySku = new Map();
+  const receipts = new Map();
+  for (const receipt of order.exchanges ?? []) {
+    if (receipts.has(receipt.claimId)) issues.push('Duplicate exchange receipt for ' + receipt.claimId);
+    receipts.set(receipt.claimId, receipt);
+  }
+  for (const claim of order.returnRequests ?? []) {
+    if (claim.remedy !== 'exchange') continue;
+    const moves = exchangePostings.get(claim.id) ?? [];
+    const receipt = receipts.get(claim.id);
+    if (claim.status === 'accepted') {
+      const [defective, issued] = moves;
+      if (moves.length !== 2 || defective.kind !== 'exchange write-off' || issued.kind !== 'replacement issued' ||
+        defective.orderId !== order.id || issued.orderId !== order.id || issued.seq !== defective.seq + 1 ||
+        receipt?.defectiveWrittenOffQuantity !== claim.quantity || receipt?.replacementIssuedQuantity !== claim.quantity ||
+        [defective, issued, receipt].some(row => row.requestId !== claim.decisionId || row.sku !== claim.sku ||
+          row.quantity !== claim.quantity || row.reason !== claim.decisionReason || row.at !== claim.decidedAt))
+        issues.push('Exchange decision mismatch for ' + claim.id);
+      bySku.set(claim.sku, (bySku.get(claim.sku) ?? 0) + claim.quantity);
+    } else if (moves.length || receipt) issues.push('Unexpected exchange movement for ' + claim.id);
+    exchangePostings.delete(claim.id);
+    receipts.delete(claim.id);
+  }
+  if (receipts.size) issues.push('Unmatched exchange receipt for ' + order.id);
+  return bySku;
+}
+
 // Compare postings with receipts and physical counts per SKU and per order.
 // A globally balanced transfer must not hide a misallocated receipt or unit.
 function reconcile(book) {
@@ -521,6 +586,7 @@ function reconcile(book) {
   const money = new Map();
   const returnLines = new Map();
   const claimPostings = new Map();
+  const exchangePostings = new Map();
   const settlementMovements = new Map();
   const activeCases = new Map();
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
@@ -537,7 +603,7 @@ function reconcile(book) {
           issues.push('Shortage posting mismatch for ' + p.caseId);
         if (opening) activeCases.set(p.sku, p.caseId);
         else activeCases.delete(p.sku);
-      } else if (activeCases.has(p.sku) && ['stocktake','reserve','fulfil'].includes(p.kind)) {
+      } else if (activeCases.has(p.sku) && ['stocktake','reserve','fulfil','replacement issued','exchange write-off'].includes(p.kind)) {
         issues.push('Blocked SKU movement for ' + p.sku);
       }
       if (p.kind === 'stocktake' && (p.recorded !== balance.onHand || p.reservedAtCount !== balance.reserved ||
@@ -545,6 +611,18 @@ function reconcile(book) {
         p.counted < balance.reserved || p.deltaReserved !== 0 || p.orderId !== null ||
         p.fundedCents !== 0 || p.heldCents !== 0 || p.paidCents !== 0 || p.refundedCents !== 0))
         issues.push('Stocktake posting mismatch for ' + p.requestId + ' / ' + p.sku);
+      if (p.kind === 'exchange write-off' || p.kind === 'replacement issued') {
+        const issuing = p.kind === 'replacement issued';
+        const key = issuing ? 'replacementIssuedQuantity' : 'defectiveWrittenOffQuantity';
+        balance[key] = (balance[key] ?? 0) + p.quantity;
+        if (p.deltaReserved !== 0 || p.deltaOnHand !== (issuing ? -p.quantity : 0) ||
+          balance.onHand - balance.reserved < p.quantity || (!issuing && p.expectedSeq !== balance.lastSeq) ||
+          Object.keys(totals).some(k => p[k] !== 0))
+          issues.push('Exchange posting mismatch for ' + p.claimId);
+        const moves = exchangePostings.get(p.claimId) ?? [];
+        moves.push(p);
+        exchangePostings.set(p.claimId, moves);
+      }
       balance.lastSeq = p.seq;
       balance.onHand += p.deltaOnHand;
       balance.reserved += p.deltaReserved;
@@ -587,6 +665,7 @@ function reconcile(book) {
     const active = book.openOrders.has(order);
     const sold = order.status === 'completed';
     const pendingUnits = reconcileClaims(book, order, claimPostings, issues);
+    const exchanges = reconcileExchanges(order, exchangePostings, issues);
     let returnedCents = 0, releasedCents = 0;
     for (const line of order.lines) {
       const a = allocations.get(line.sku) ?? {reserved: 0, sold: 0, returned: 0, restocked: 0, writtenOff: 0};
@@ -605,6 +684,10 @@ function reconcile(book) {
       const writtenOff = line.writtenOffQuantity ?? 0;
       const refund = returned * line.priceCents;
       const posting = returnLines.get(order.id)?.get(line.sku);
+      const exchanged = exchanges.get(line.sku) ?? 0;
+      if ((line.replacementIssuedQuantity ?? 0) !== exchanged || (line.defectiveWrittenOffQuantity ?? 0) !== exchanged)
+        issues.push('Exchange quantity mismatch for ' + order.id + ' / ' + line.sku);
+      a.exchanged = (a.exchanged ?? 0) + exchanged;
       const pending = line.pendingReturnQuantity ?? 0;
       if (pending !== (pendingUnits.get(line.sku) ?? 0) || pending + returned > fulfilled)
         issues.push('Return entitlement mismatch for ' + order.id + ' / ' + line.sku);
@@ -632,10 +715,14 @@ function reconcile(book) {
       ((order.settlement || returnedCents > 0) && order.netPaidCents !== saleCents - returnedCents))
       issues.push('Money mismatch for ' + order.id);
   }
+  if (exchangePostings.size) issues.push('Exchange postings lack a matching shopper request.');
   if (claimPostings.size) issues.push('Refund postings lack a matching return request.');
   for (const item of book.catalog.values()) {
     const movements = stock.get(item.sku);
     const a = allocations.get(item.sku);
+    if (['replacementIssuedQuantity','defectiveWrittenOffQuantity'].some(k =>
+      (item[k] ?? 0) !== (movements?.[k] ?? 0) || (item[k] ?? 0) !== (a?.exchanged ?? 0)))
+      issues.push('Exchange inventory mismatch for ' + item.sku);
     if (book.openShortages.get(item.sku) !== activeCases.get(item.sku) ||
       ['onHand','reserved','sold'].some(k => (movements?.[k] ?? 0) !== item[k]) ||
       ['returned', 'restocked', 'writtenOff'].some(k => (item[k] ?? 0) !== (a?.[k] ?? 0)) ||
