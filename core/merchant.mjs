@@ -15,6 +15,7 @@ const FIELDS = {
   openDelivery: ['actor', 'reference', 'lines'],
   receiveDelivery: ['actor', 'deliveryId', 'expectedRevision', 'slip', 'lines'],
   closeDelivery: ['actor', 'deliveryId', 'expectedRevision', 'reason'],
+  correctDeliveryReceipt: ['actor', 'deliveryId', 'receiptId', 'expectedRevision', 'lines', 'reason'],
   stocktake: ['reason', 'lines'],
   shortage: ['sku', 'counted', 'expectedSeq', 'reason'],
   resolveShortage: ['sku', 'caseId', 'counted', 'expectedSeq', 'reason'],
@@ -96,6 +97,21 @@ function command(input) {
         c.lines = inboundLines(c.lines, false);
       } else check(label(c.reason), 'Give a short-close reason of 1 to 80 characters.');
     }
+  }
+  if (c.type === 'correctDeliveryReceipt') {
+    check(c.actor === 'merchant', 'Only the merchant may correct a packing slip.');
+    check(validId(c.deliveryId) && validId(c.receiptId) && integer(c.expectedRevision, 0, LIMIT), 'Choose a posted packing slip.');
+    check(label(c.reason), 'Give a classification correction reason of 1 to 80 characters.');
+    check(Array.isArray(c.lines) && c.lines.length >= 1 && c.lines.length <= 12, 'Correct 1 to 12 original packing-slip rows.');
+    const seen = new Set();
+    c.lines = Array.from(c.lines, row => {
+      fields(row, ['sku', 'accepted', 'expectedSeq']);
+      const {sku, accepted, expectedSeq} = row;
+      check(validSku(sku) && !seen.has(sku) && integer(accepted, 0, 1000), 'Enter one corrected whole accepted count per SKU.');
+      check(Number.isSafeInteger(expectedSeq) && expectedSeq >= 0, 'Review this SKU’s stock revision.');
+      seen.add(sku);
+      return {sku, accepted, expectedSeq};
+    });
   }
   if (c.type === 'shortage' || c.type === 'resolveShortage') {
     check(integer(c.counted, 0, 100_000), 'Enter a whole physical count between 0 and 100,000 units.');
@@ -223,7 +239,7 @@ function post(book, kind, values) {
 
 function opening() {
   const book = {now: START, catalog: new Map(), orders: new Map(), requests: new Map(),
-    deliveries: new Map(), deliveryRefs: new Set(), openDeliveries: new Set(),
+    deliveries: new Map(), deliveryRefs: new Set(), openDeliveries: new Set(), correctedReceipts: new Map(),
     pendingClaims: new Map(), entries: [], inventorySeq: new Map(), caseSeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
   for (const [sku, name, priceCents, count] of SEED) {
     book.catalog.set(sku, product(sku, name, priceCents, count));
@@ -438,6 +454,56 @@ function shortageCase(book, c) {
   }
 }
 
+export function deliveryReceiptLines(delivery, receiptId) {
+  const receipt = delivery?.receipts.find(r => r.requestId === receiptId);
+  if (!receipt) return [];
+  const lines = new Map(receipt.lines.map(({sku, accepted, damaged}) =>
+    [sku, {sku, originalAccepted: accepted, originalDamaged: damaged, accepted, damaged}]));
+  for (const correction of delivery.corrections ?? []) {
+    if (correction.receiptId !== receiptId) continue;
+    for (const {sku, accepted, damaged} of correction.lines) Object.assign(lines.get(sku), {accepted, damaged});
+  }
+  return [...lines.values()];
+}
+
+function correctReceipt(book, c) {
+  const delivery = book.deliveries.get(c.deliveryId);
+  const receipt = delivery?.receipts.find(r => r.requestId === c.receiptId);
+  check(receipt, 'Choose a packing slip on this delivery.');
+  // Repeated corrections of one slip replay in time proportional to the number of rows.
+  const current = book.correctedReceipts.get(c.receiptId) ?? {
+    revision: 0, lines: new Map(receipt.lines.map(row => [row.sku, {...row}]))
+  };
+  check(c.expectedRevision === current.revision, 'This slip was corrected elsewhere. Review the current classification.');
+  const lines = c.lines.map(({sku, accepted, expectedSeq}) => {
+    const prior = current.lines.get(sku);
+    check(prior, 'SKU ' + sku + ' was not on the original packing slip.');
+    const total = prior.accepted + prior.damaged;
+    check(accepted <= total, 'The corrected count exceeds the physical slip quantity for ' + sku + '.');
+    const deltaOnHand = accepted - prior.accepted;
+    check(deltaOnHand !== 0, 'Enter a changed classification for ' + sku + '.');
+    check((book.inventorySeq.get(sku) ?? 0) === expectedSeq, 'Stock changed for ' + sku + '. Review the shelf and slip again.');
+    const item = findProduct(book, sku);
+    check(integer(item.onHand + deltaOnHand, item.reserved, 100_000),
+      'Correction would remove unavailable or reserved stock, or exceed the stock limit for ' + sku + '.');
+    return {sku, beforeAccepted: prior.accepted, beforeDamaged: prior.damaged, accepted, damaged: total - accepted, deltaOnHand};
+  });
+  for (const row of lines) {
+    const line = delivery.lines.find(l => l.sku === row.sku);
+    line.accepted += row.deltaOnHand;
+    line.damaged -= row.deltaOnHand;
+    Object.assign(current.lines.get(row.sku), {accepted: row.accepted, damaged: row.damaged});
+    book.catalog.get(row.sku).onHand += row.deltaOnHand;
+    post(book, 'inbound correction', {deliveryId: delivery.id, receiptId: c.receiptId, slip: receipt.slip,
+      expectedSeq: book.inventorySeq.get(row.sku), ...row});
+  }
+  current.revision++;
+  book.correctedReceipts.set(c.receiptId, current);
+  (delivery.corrections ??= []).push({requestId: c.requestId, receiptId: c.receiptId, slip: receipt.slip,
+    at: book.now, reason: c.reason, lines});
+  delivery.revision++;
+}
+
 function recordDelivery(book, c) {
   if (c.type === 'openDelivery') {
     check(!book.deliveryRefs.has(c.reference), 'This inbound reference has already been recorded.');
@@ -494,6 +560,9 @@ function apply(book, c) {
       break;
     case 'price':
       findProduct(book, c.sku).priceCents = c.priceCents;
+      break;
+    case 'correctDeliveryReceipt':
+      correctReceipt(book, c);
       break;
     case 'openDelivery':
     case 'receiveDelivery':
@@ -680,6 +749,7 @@ function reconcile(book) {
   const claimPostings = new Map();
   const exchangePostings = new Map();
   const inboundPostings = new Map();
+  const correctionPostings = new Map();
   const settlementMovements = new Map();
   const activeCases = new Map();
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
@@ -704,6 +774,15 @@ function reconcile(book) {
         p.counted < balance.reserved || p.deltaReserved !== 0 || p.orderId !== null ||
         p.fundedCents !== 0 || p.heldCents !== 0 || p.paidCents !== 0 || p.refundedCents !== 0))
         issues.push('Stocktake posting mismatch for ' + p.requestId + ' / ' + p.sku);
+      if (p.kind === 'inbound correction') {
+        const rows = correctionPostings.get(p.requestId) ?? new Map();
+        if (rows.has(p.sku) || p.orderId !== null || p.expectedSeq !== balance.lastSeq || p.deltaReserved !== 0 ||
+          p.deltaOnHand !== p.accepted - p.beforeAccepted || p.deltaOnHand !== p.beforeDamaged - p.damaged ||
+          !integer(balance.onHand + p.deltaOnHand, balance.reserved, 100_000) || Object.keys(totals).some(k => p[k] !== 0))
+          issues.push('Invalid packing-slip correction for ' + p.requestId + ' / ' + p.sku);
+        rows.set(p.sku, p);
+        correctionPostings.set(p.requestId, rows);
+      }
       if (p.kind === 'inbound receipt') {
         const rows = inboundPostings.get(p.requestId) ?? new Map();
         if (rows.has(p.sku) || p.orderId !== null || p.deltaOnHand !== p.accepted ||
@@ -763,6 +842,7 @@ function reconcile(book) {
   }
   for (const delivery of book.deliveries.values()) {
     const sums = new Map();
+    const classifications = new Map();
     for (const receipt of delivery.receipts) {
       const postings = inboundPostings.get(receipt.requestId);
       if (postings?.size !== receipt.lines.length) issues.push('Incomplete packing slip ' + receipt.slip);
@@ -775,7 +855,30 @@ function reconcile(book) {
         sum.damaged += damaged;
         sums.set(sku, sum);
       }
+      classifications.set(receipt.requestId, {slip: receipt.slip, lines: new Map(receipt.lines.map(l => [l.sku, {...l}]))});
       inboundPostings.delete(receipt.requestId);
+    }
+    for (const correction of delivery.corrections ?? []) {
+      const source = classifications.get(correction.receiptId);
+      const postings = correctionPostings.get(correction.requestId);
+      if (source?.slip !== correction.slip || postings?.size !== correction.lines.length)
+        issues.push('Incomplete correction for ' + correction.requestId);
+      for (const row of correction.lines) {
+        const prior = source?.lines.get(row.sku);
+        const posting = postings?.get(row.sku);
+        if (!prior || prior.accepted !== row.beforeAccepted || prior.damaged !== row.beforeDamaged ||
+          posting?.deliveryId !== delivery.id || posting?.receiptId !== correction.receiptId ||
+          posting?.slip !== correction.slip || posting?.at !== correction.at ||
+          ['accepted','damaged','beforeAccepted','beforeDamaged','deltaOnHand'].some(key => posting?.[key] !== row[key]))
+          issues.push('Packing-slip classification mismatch for ' + correction.requestId + ' / ' + row.sku);
+        if (prior) Object.assign(prior, {accepted: row.accepted, damaged: row.damaged});
+        const sum = sums.get(row.sku);
+        if (sum) {
+          sum.accepted += row.deltaOnHand;
+          sum.damaged -= row.deltaOnHand;
+        }
+      }
+      correctionPostings.delete(correction.requestId);
     }
     for (const line of delivery.lines) {
       const sum = sums.get(line.sku);
@@ -785,6 +888,7 @@ function reconcile(book) {
     if ((delivery.status === 'received') !== delivery.lines.every(line => line.remaining === 0) ||
       (delivery.status === 'open') !== book.openDeliveries.has(delivery.id)) issues.push('Inbound status mismatch for ' + delivery.reference);
   }
+  if (correctionPostings.size) issues.push('Correction postings lack a matching receipt correction.');
   if (inboundPostings.size) issues.push('Inbound postings lack a matching delivery receipt.');
   const allocations = new Map();
   for (const order of book.orders.values()) {
