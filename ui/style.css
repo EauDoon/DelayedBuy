@@ -2293,3 +2293,9 @@ dialog::backdrop {
 .sb-exchange-history { margin-top: 1rem; }
 .sb-exchange-history a { text-decoration: underline; }
 #sb-exchange-history { overflow-wrap: anywhere; }
+
+#sb-slip-form, #sb-close-delivery-form, #sb-inbound-preview:not(:empty) { margin-top: 1.2rem; }
+#sb-close-delivery-form label { margin-block: .6rem; }
+#sb-inbound-preview, #sb-inbound-history { overflow-wrap: anywhere; }
+#sb-inbound-preview:empty { display: none; }
+#sb-slip-form input[readonly] { color: #645e57; background: #f3f0eb; }

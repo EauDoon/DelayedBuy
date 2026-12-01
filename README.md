@@ -1,4 +1,4 @@
-# DelayedBuy 2.7
+# DelayedBuy 2.8
 
 [Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to run a fictional shop in your browser. Receive stock, reserve a shopper’s basket through a cooling-off period, and match every unit and simulated SGD cent to a receipt. All prices, inventory and funds are local fixtures. Two shopper labels and one merchant share this browser’s database.
 
@@ -11,6 +11,19 @@
 5. Open **Journal** to reconcile stock and money, then **Download audit JSON** for all commands, postings and receipts. Close and reopen the same browser profile at the same origin to resume the shop.
 
 From a checkout, run `python3 -m http.server 4173 --bind 127.0.0.1` and open [the local shop](http://127.0.0.1:4173/#sandbox). The [standalone HTML](https://github.com/EauDoon/DelayedBuy/raw/refs/heads/main/downloads/delayedbuy-demo.html) also bundles the sandbox. IndexedDB must be available for merchant writes. For consistent storage when using the download, serve the file at a fixed loopback address.
+
+### Receive a delivery against its packing slips
+
+Open **Merchant sandbox → Receiving** to track what the shop expects and what actually arrives. Use a fictional order reference and packing slips. The desk works entirely in this browser.
+
+1. Enter a local order reference and the expected quantities for 1–12 catalog SKUs, up to 1,000 units per line. Choose **Review expected delivery** and confirm. The order appears in the receiving desk. Expected goods stay off the sellable shelf.
+2. When goods arrive, select the open order and enter its packing-slip reference. Record the units accepted for sale and the units found damaged for each SKU on that slip. **Review packing slip** shows both quantities before confirmation. Each accepted unit adds one to stock. Damaged units count as delivered and stay out of stock. References are case-insensitive, with surrounding and repeated spaces normalized. A packing slip is unique within its delivery. A local order reference is unique across the shop.
+3. Check the remaining lines before the next shipment. Over-receipt, a duplicate slip or a stock limit on any selected SKU blocks the entire receipt. If another operator posts against the same delivery, review its current outstanding quantities again. Receiving against another delivery can proceed. If accepted units arrive for a SKU with an open shortage case, the new stock is recorded and the case stays paused until the operator’s physical recount.
+4. The delivery closes automatically when every expected unit has been accounted for. If the final shipment is short, enter the reason and **Review short close**. The history keeps the original order, all slips, the outstanding units and the closure reason. Closing short changes no shelf or money balance.
+
+The browser acceptance starts from a genuine 2.7 exchange audit with two trays and six mugs on the books. Expect four trays and three mugs. On the first slip accept two trays and one mug and record one damaged tray. The shelf now holds four trays and seven mugs. One tray and two mugs remain outstanding. A second slip accepts one of each, and the operator closes the final missing mug short. SGD 45 paid, SGD 48 refunded and the earlier shopper receipts keep their values throughout.
+
+Run `node --test tests/inbound.test.mjs` for journal and SKU reconciliation, and `python3 tests/merchant_receiving_browser.py` for the packaged workflow. **Operations → Adjust stock** remains available for corrections and movements that have no expected delivery.
 
 ### Reconcile a physical shelf count
 
@@ -88,7 +101,7 @@ For a reproducible example, the V2.1 browser fixture contains three mugs at SGD 
 
 The entire append runs in one IndexedDB transaction. If another tab changes the shop, review the file again. Storage failures roll back the append. Older files and divergent histories cannot replace local decisions. If the original database is damaged, keep it intact and use a fresh browser profile with a prior export. A missing backup cannot reconstruct data lost with the browser profile.
 
-Version 2.7 reads V2 through V8 merchant audits. Earlier histories retain their original format. Returns use V3, physical stocktakes use V4, and shortage cases use V5. A confirmed purchase of the available lines upgrades that history to `delayedbuy-merchant-audit/v6`, which requires version 2.5 or later to restore. Submitting a shopper cash-return request upgrades that history to `delayedbuy-merchant-audit/v7`, which requires version 2.6 or later to restore. Submitting a replacement request uses `delayedbuy-merchant-audit/v8`, which requires version 2.7 or later. Pending V7 requests retain their cash remedy. The original receipt, remaining entitlement and linked replacement movements travel with the journal. Refresh tabs running an older build before continuing.
+Version 2.8 reads V2 through V9 merchant audits. Earlier histories retain their original format. Returns use V3, physical stocktakes use V4, and shortage cases use V5. A confirmed purchase of the available lines upgrades that history to `delayedbuy-merchant-audit/v6`, which requires version 2.5 or later to restore. Submitting a shopper cash-return request upgrades that history to `delayedbuy-merchant-audit/v7`, which requires version 2.6 or later to restore. Submitting a replacement request uses `delayedbuy-merchant-audit/v8`, which requires version 2.7 or later. Pending V7 requests retain their cash remedy. Opening an inbound delivery uses `delayedbuy-merchant-audit/v9` and adds the delivery history to the audit. Version 2.8 restores both open deliveries and closed packing slips alongside the original shopper receipts, stock movements and balances. Refresh tabs running an older build before continuing.
 
 Files stay on-device. Validation establishes internal consistency. A person can create a different, internally consistent fictional shop, so use a file you recognise. The input limit is 32 MiB. Recovery retains the existing 1,000-command capacity and clock rules. A full journal can be restored for inspection. The original V1 checkout and reservation records use their own stores.
 
@@ -117,7 +130,7 @@ Previously, a one-unit reservation and a separate funded checkout demonstrated d
 
 ### Migration and operating limits
 
-V2 uses a separate IndexedDB database, `delayedbuy.merchant.v2`. Refresh once if your browser still shows the V1 navigation. The original customer, merchant, reservation, capacity and report routes still read their own data. Existing v1.1 and v1.2 saves keep their original terms. A new V2 shop starts from the three fictional SKUs. Unsubmitted baskets are transient. The persisted journal supports 100 catalog items, 12 distinct lines per basket and 1,000 accepted commands. It reserves a decision slot for each open order, shortage case and pending return request so the shop can finish those decisions near the limit. At that boundary, other activity can be blocked until an outstanding decision closes. At capacity, export the full journal for your records. A separate browser profile provides a fresh shop. Clearing site data also clears other demos on that origin.
+V2 uses a separate IndexedDB database, `delayedbuy.merchant.v2`. Refresh once if your browser still shows the V1 navigation. The original customer, merchant, reservation, capacity and report routes still read their own data. Existing v1.1 and v1.2 saves keep their original terms. A new V2 shop starts from the three fictional SKUs. Unsubmitted baskets are transient. The persisted journal supports 100 catalog items, 12 distinct lines per basket and 1,000 accepted commands. It reserves a decision slot for each open order, shortage case, pending return request and open inbound delivery so the shop can finish those decisions near the limit. At that boundary, other activity can be blocked until an outstanding decision closes. At capacity, export the full journal for your records. A separate browser profile provides a fresh shop. Clearing site data also clears other demos on that origin.
 
 ## Earlier rehearsals
 

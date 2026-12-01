@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-M0BOk8tgVx7o2S+UnpqTd8wjVYyiv4vBL9Aj6VWJfLg='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eIb0Kt7TZgwHDaDL/ffqWfHSyGQU4vfTrIUpwH+UuaM='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -2305,6 +2305,12 @@ dialog::backdrop {
 .sb-exchange-history a { text-decoration: underline; }
 #sb-exchange-history { overflow-wrap: anywhere; }
 
+#sb-slip-form, #sb-close-delivery-form, #sb-inbound-preview:not(:empty) { margin-top: 1.2rem; }
+#sb-close-delivery-form label { margin-block: .6rem; }
+#sb-inbound-preview, #sb-inbound-history { overflow-wrap: anywhere; }
+#sb-inbound-preview:empty { display: none; }
+#sb-slip-form input[readonly] { color: #645e57; background: #f3f0eb; }
+
 </style>
   <noscript><style>#primary-nav, .menu-button, .foot-nav { display: none }</style></noscript>
   
@@ -2370,6 +2376,9 @@ const FIELDS = {
   list: ['sku', 'name', 'priceCents'],
   price: ['sku', 'priceCents'],
   stock: ['sku', 'delta', 'reason'],
+  openDelivery: ['actor', 'reference', 'lines'],
+  receiveDelivery: ['actor', 'deliveryId', 'expectedRevision', 'slip', 'lines'],
+  closeDelivery: ['actor', 'deliveryId', 'expectedRevision', 'reason'],
   stocktake: ['reason', 'lines'],
   shortage: ['sku', 'counted', 'expectedSeq', 'reason'],
   resolveShortage: ['sku', 'caseId', 'counted', 'expectedSeq', 'reason'],
@@ -2400,6 +2409,31 @@ function validSku(sku) { return typeof sku === 'string' && /^[A-Z][A-Z0-9_-]{0,2
 function validPrice(n) { return integer(n, 1, 10_000_000); }
 function label(s) { return typeof s === 'string' && s.length > 0 && s.length <= 80 && s === s.trim() && !/[\x00-\x1f\x7f]/.test(s); }
 
+function inboundReference(raw) {
+  check(typeof raw === 'string' && raw.length <= 80, 'Enter a delivery reference of 1 to 40 characters.');
+  const ref = raw.trim().replace(/ +/g, ' ').toUpperCase();
+  check(/^[A-Z0-9][A-Z0-9 ./_-]{0,39}$/.test(ref), 'Use letters, numbers, spaces, periods, slashes, hyphens or underscores in references.');
+  return ref;
+}
+
+function inboundLines(lines, opening) {
+  check(Array.isArray(lines) && lines.length >= 1 && lines.length <= 12, 'Choose 1 to 12 delivery lines.');
+  const seen = new Set();
+  return Array.from(lines, row => {
+    fields(row, opening ? ['sku', 'expected'] : ['sku', 'accepted', 'damaged']);
+    const {sku, expected, accepted, damaged} = row;
+    check(validSku(sku) && !seen.has(sku), 'Choose each delivery SKU only once.');
+    seen.add(sku);
+    if (opening) {
+      check(integer(expected, 1, 1000), 'Expect 1 to 1,000 whole units per SKU.');
+      return {sku, expected};
+    }
+    check(integer(accepted, 0, 1000) && integer(damaged, 0, 1000) &&
+      accepted + damaged > 0 && accepted + damaged <= 1000, 'Record 1 to 1,000 accepted or damaged units per receipt line.');
+    return {sku, accepted, damaged};
+  });
+}
+
 // Copy fields in canonical order so retries can compare equivalent JSON.
 function command(input) {
   check(input && typeof input.type === 'string' && Object.hasOwn(FIELDS, input.type), 'Unknown merchant command.');
@@ -2413,6 +2447,19 @@ function command(input) {
   if (c.type === 'stock') {
     check(integer(c.delta, -1000, 1000) && c.delta !== 0, 'Use a nonzero stock movement of up to 1,000 units.');
     check(label(c.reason), 'Give a stock movement reason of 1 to 80 characters.');
+  }
+  if (['openDelivery', 'receiveDelivery', 'closeDelivery'].includes(c.type)) {
+    check(c.actor === 'merchant', 'Only the merchant may manage inbound deliveries.');
+    if (c.type === 'openDelivery') {
+      c.reference = inboundReference(c.reference);
+      c.lines = inboundLines(c.lines, true);
+    } else {
+      check(validId(c.deliveryId) && integer(c.expectedRevision, 0, LIMIT), 'Review the current delivery revision.');
+      if (c.type === 'receiveDelivery') {
+        c.slip = inboundReference(c.slip);
+        c.lines = inboundLines(c.lines, false);
+      } else check(label(c.reason), 'Give a short-close reason of 1 to 80 characters.');
+    }
   }
   if (c.type === 'shortage' || c.type === 'resolveShortage') {
     check(integer(c.counted, 0, 100_000), 'Enter a whole physical count between 0 and 100,000 units.');
@@ -2540,6 +2587,7 @@ function post(book, kind, values) {
 
 function opening() {
   const book = {now: START, catalog: new Map(), orders: new Map(), requests: new Map(),
+    deliveries: new Map(), deliveryRefs: new Set(), openDeliveries: new Set(),
     pendingClaims: new Map(), entries: [], inventorySeq: new Map(), caseSeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
   for (const [sku, name, priceCents, count] of SEED) {
     book.catalog.set(sku, product(sku, name, priceCents, count));
@@ -2754,6 +2802,52 @@ function shortageCase(book, c) {
   }
 }
 
+function recordDelivery(book, c) {
+  if (c.type === 'openDelivery') {
+    check(!book.deliveryRefs.has(c.reference), 'This inbound reference has already been recorded.');
+    const lines = c.lines.map(({sku, expected}) => {
+      findProduct(book, sku);
+      return {sku, expected, accepted: 0, damaged: 0, remaining: expected};
+    });
+    book.deliveries.set(c.requestId, {id: c.requestId, reference: c.reference, openedAt: book.now,
+      status: 'open', revision: 0, closedAt: null, closeReason: null, lines, receipts: []});
+    book.deliveryRefs.add(c.reference);
+    book.openDeliveries.add(c.requestId);
+    return;
+  }
+  const delivery = book.deliveries.get(c.deliveryId);
+  check(delivery?.status === 'open', 'This inbound delivery is missing or already closed.');
+  check(delivery.revision === c.expectedRevision, 'The delivery changed. Review its outstanding quantities again.');
+  if (c.type === 'closeDelivery') {
+    delivery.status = 'closed-short';
+    delivery.closeReason = c.reason;
+  } else {
+    check(!delivery.receipts.some(r => r.slip === c.slip), 'This packing slip has already been recorded for the delivery.');
+    // Validate the whole receipt before changing any shelf or outstanding line.
+    const rows = c.lines.map(({sku, accepted, damaged}) => {
+      const line = delivery.lines.find(row => row.sku === sku);
+      check(line && accepted + damaged <= line.remaining, 'Receipt exceeds the outstanding quantity for ' + sku + '.');
+      const item = findProduct(book, sku);
+      check(item.onHand + accepted <= 100_000, 'Receipt would exceed the stock limit for ' + sku + '.');
+      return {line, item, accepted, damaged};
+    });
+    for (const {line, item, accepted, damaged} of rows) {
+      item.onHand += accepted;
+      line.accepted += accepted;
+      line.damaged += damaged;
+      line.remaining -= accepted + damaged;
+      post(book, 'inbound receipt', {sku: line.sku, deliveryId: delivery.id, slip: c.slip, accepted, damaged, deltaOnHand: accepted});
+    }
+    delivery.receipts.push({requestId: c.requestId, at: book.now, slip: c.slip, lines: c.lines});
+    if (delivery.lines.every(line => line.remaining === 0)) delivery.status = 'received';
+  }
+  delivery.revision++;
+  if (delivery.status !== 'open') {
+    delivery.closedAt = book.now;
+    book.openDeliveries.delete(delivery.id);
+  }
+}
+
 function apply(book, c) {
   book.requestId = c.requestId;
   switch (c.type) {
@@ -2764,6 +2858,11 @@ function apply(book, c) {
       break;
     case 'price':
       findProduct(book, c.sku).priceCents = c.priceCents;
+      break;
+    case 'openDelivery':
+    case 'receiveDelivery':
+    case 'closeDelivery':
+      recordDelivery(book, c);
       break;
     case 'stock': {
       const item = findProduct(book, c.sku);
@@ -2834,9 +2933,8 @@ function apply(book, c) {
     }
   }
   book.requests.set(c.requestId, JSON.stringify(c));
-  // Every outstanding reservation, shortage and return request must have room
-  // for its final decision, even if the rest of the journal is full.
-  check(book.requests.size + book.openOrders.size + book.openShortages.size + book.pendingClaims.size <= LIMIT,
+  // Leave a closing command for each open reservation, shortage, claim and delivery.
+  check(book.requests.size + book.openOrders.size + book.openShortages.size + book.pendingClaims.size + book.openDeliveries.size <= LIMIT,
     'Merchant journal capacity reached. Export the journal.');
 }
 
@@ -2945,6 +3043,7 @@ function reconcile(book) {
   const returnLines = new Map();
   const claimPostings = new Map();
   const exchangePostings = new Map();
+  const inboundPostings = new Map();
   const settlementMovements = new Map();
   const activeCases = new Map();
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
@@ -2969,6 +3068,14 @@ function reconcile(book) {
         p.counted < balance.reserved || p.deltaReserved !== 0 || p.orderId !== null ||
         p.fundedCents !== 0 || p.heldCents !== 0 || p.paidCents !== 0 || p.refundedCents !== 0))
         issues.push('Stocktake posting mismatch for ' + p.requestId + ' / ' + p.sku);
+      if (p.kind === 'inbound receipt') {
+        const rows = inboundPostings.get(p.requestId) ?? new Map();
+        if (rows.has(p.sku) || p.orderId !== null || p.deltaOnHand !== p.accepted ||
+          p.deltaReserved !== 0 || Object.keys(totals).some(k => p[k] !== 0))
+          issues.push('Invalid inbound posting for ' + p.requestId + ' / ' + p.sku);
+        rows.set(p.sku, p);
+        inboundPostings.set(p.requestId, rows);
+      }
       if (p.kind === 'exchange write-off' || p.kind === 'replacement issued') {
         const issuing = p.kind === 'replacement issued';
         const key = issuing ? 'replacementIssuedQuantity' : 'defectiveWrittenOffQuantity';
@@ -3018,6 +3125,31 @@ function reconcile(book) {
       money.set(p.orderId, balance);
     }
   }
+  for (const delivery of book.deliveries.values()) {
+    const sums = new Map();
+    for (const receipt of delivery.receipts) {
+      const postings = inboundPostings.get(receipt.requestId);
+      if (postings?.size !== receipt.lines.length) issues.push('Incomplete packing slip ' + receipt.slip);
+      for (const {sku, accepted, damaged} of receipt.lines) {
+        const posting = postings?.get(sku);
+        if (posting?.deliveryId !== delivery.id || posting?.slip !== receipt.slip || posting?.at !== receipt.at ||
+          posting?.accepted !== accepted || posting?.damaged !== damaged) issues.push('Inbound receipt mismatch for ' + receipt.slip + ' / ' + sku);
+        const sum = sums.get(sku) ?? {accepted: 0, damaged: 0};
+        sum.accepted += accepted;
+        sum.damaged += damaged;
+        sums.set(sku, sum);
+      }
+      inboundPostings.delete(receipt.requestId);
+    }
+    for (const line of delivery.lines) {
+      const sum = sums.get(line.sku);
+      if (line.accepted !== (sum?.accepted ?? 0) || line.damaged !== (sum?.damaged ?? 0) || line.remaining < 0 ||
+        line.expected !== line.accepted + line.damaged + line.remaining) issues.push('Inbound balance mismatch for ' + delivery.reference + ' / ' + line.sku);
+    }
+    if ((delivery.status === 'received') !== delivery.lines.every(line => line.remaining === 0) ||
+      (delivery.status === 'open') !== book.openDeliveries.has(delivery.id)) issues.push('Inbound status mismatch for ' + delivery.reference);
+  }
+  if (inboundPostings.size) issues.push('Inbound postings lack a matching delivery receipt.');
   const allocations = new Map();
   for (const order of book.orders.values()) {
     const active = book.openOrders.has(order);
@@ -3098,7 +3230,7 @@ function merchantView(state) {
     return {...item, available: item.onHand - item.reserved};
   });
   return {now: book.now, catalog, orders: [...book.orders.values()], entries: book.entries,
-    reconciliation: reconcile(book)};
+    ...(book.deliveries.size ? {deliveries: [...book.deliveries.values()]} : {}), reconciliation: reconcile(book)};
 }
 
 return { stocktakeReview, partialSettlementReview, returnableQuantity, merchantEventLimit, merchantState, merchantApply, merchantView };
@@ -3119,10 +3251,12 @@ const SHORTAGE_SCHEMA = 'delayedbuy-merchant-audit/v5';
 const PARTIAL_SETTLEMENT_SCHEMA = 'delayedbuy-merchant-audit/v6';
 const RETURN_REQUEST_SCHEMA = 'delayedbuy-merchant-audit/v7';
 const EXCHANGE_SCHEMA = 'delayedbuy-merchant-audit/v8';
+const RECEIVING_SCHEMA = 'delayedbuy-merchant-audit/v9';
 
 // A return adds quantity, disposition and net-refund projections that V2
 // readers cannot validate. Keep the V2 wire format for older event histories.
 function auditSchema(journal) {
+  if (journal.events.some(event => event.type === 'openDelivery')) return RECEIVING_SCHEMA;
   if (journal.events.some(event => event.type === 'requestExchange')) return EXCHANGE_SCHEMA;
   if (journal.events.some(event => event.type === 'requestReturn')) return RETURN_REQUEST_SCHEMA;
   if (journal.events.some(event => event.type === 'settlePartial')) return PARTIAL_SETTLEMENT_SCHEMA;
@@ -3131,13 +3265,14 @@ function auditSchema(journal) {
   return journal.events.some(event => event.type === 'return') ? RETURNS_SCHEMA : LEGACY_SCHEMA;
 }
 const PROJECTIONS = ['now', 'catalog', 'orders', 'entries', 'reconciliation'];
-const HEADER_FIELDS = ['schema', 'currency', 'moneyUnit', ...PROJECTIONS, 'journal'];
+const RECEIVING_PROJECTIONS = [...PROJECTIONS, 'deliveries'];
 
 function merchantBackupByteLimit() { return BYTE_LIMIT; }
 
 function buildMerchantAudit(view) {
-  const {now, catalog, orders, entries, reconciliation, journal} = view;
-  return {schema: auditSchema(journal), currency: 'SGD', moneyUnit: 'cents', now, catalog, orders, entries, reconciliation, journal};
+  const {now, catalog, orders, entries, reconciliation, deliveries, journal} = view;
+  return {schema: auditSchema(journal), currency: 'SGD', moneyUnit: 'cents', now, catalog, orders, entries, reconciliation,
+    ...(deliveries ? {deliveries} : {}), journal};
 }
 
 // JSON.parse accepts duplicate keys, including spellings that differ only by
@@ -3202,14 +3337,16 @@ function readMerchantBackup(rawText) {
     throw new Error('Choose an audit JSON file of at most 32 MiB.');
   inspectStructure(rawText);
   const packet = JSON.parse(rawText);
+  const projections = packet?.schema === RECEIVING_SCHEMA ? RECEIVING_PROJECTIONS : PROJECTIONS;
+  const headerFields = ['schema', 'currency', 'moneyUnit', ...projections, 'journal'];
   if (!packet || typeof packet !== 'object' || Array.isArray(packet) ||
-    Object.keys(packet).length !== HEADER_FIELDS.length || !HEADER_FIELDS.every(k => Object.hasOwn(packet, k)) ||
-    ![LEGACY_SCHEMA, RETURNS_SCHEMA, STOCKTAKE_SCHEMA, SHORTAGE_SCHEMA, PARTIAL_SETTLEMENT_SCHEMA, RETURN_REQUEST_SCHEMA, EXCHANGE_SCHEMA].includes(packet.schema) || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
+    Object.keys(packet).length !== headerFields.length || !headerFields.every(k => Object.hasOwn(packet, k)) ||
+    ![LEGACY_SCHEMA, RETURNS_SCHEMA, STOCKTAKE_SCHEMA, SHORTAGE_SCHEMA, PARTIAL_SETTLEMENT_SCHEMA, RETURN_REQUEST_SCHEMA, EXCHANGE_SCHEMA, RECEIVING_SCHEMA].includes(packet.schema) || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
     throw new Error('Expected a complete DelayedBuy merchant audit in SGD cents.');
   const expected = merchantView(packet.journal);
   if (packet.schema !== auditSchema(packet.journal)) throw new Error('Audit schema does not match its command history.');
   if (!expected.reconciliation.ok) throw new Error('The replayed journal did not reconcile.');
-  for (const k of PROJECTIONS) {
+  for (const k of projections) {
     if (!sameValue(packet[k], expected[k])) throw new Error('Audit ' + k + ' differs from the replayed journal.');
   }
   return packet.journal;
@@ -3363,7 +3500,7 @@ function subscribeMerchant(refresh) {
 return { readMerchant, changeMerchant, restoreMerchant, subscribeMerchant };
 })();
 const demoModule3 = (() => {
-const { merchantView, stocktakeReview, partialSettlementReview, returnableQuantity } = demoModule0;
+const { merchantApply, merchantView, stocktakeReview, partialSettlementReview, returnableQuantity } = demoModule0;
 const { buildMerchantAudit, readMerchantBackup, recoveryPlan, merchantBackupByteLimit } = demoModule1;
 const { readMerchant, changeMerchant, restoreMerchant, subscribeMerchant } = demoModule2;
 
@@ -3371,7 +3508,7 @@ const sgd = new Intl.NumberFormat('en-SG', { style: 'currency', currency: 'SGD',
 const clock = new Intl.DateTimeFormat('en-GB', {
   day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
 });
-const desks = ['Shop', 'Operations', 'Journal'];
+const desks = ['Shop', 'Operations', 'Receiving', 'Journal'];
 const statuses = { cooling: 'Cooling off', ready: 'Ready to complete', completed: 'Completed', cancelled: 'Cancelled', expired: 'Expired' };
 
 function esc(value) {
@@ -3764,6 +3901,73 @@ function recoveryPanel(recovery) {
   }
   return picker + '<div id="sb-recovery-preview" tabindex="-1">' + detail + '</div></section>';
 }
+function deliveryLines(lines) {
+  return table(['SKU', 'Expected', 'Accepted', 'Damaged', 'Outstanding'], lines.map(l =>
+    [esc(l.sku), l.expected, l.accepted, l.damaged, l.remaining]));
+}
+function deliveryHistory(deliveries, selected) {
+  const recent = [...deliveries].reverse().slice(0, 25);
+  if (selected && !recent.includes(selected)) recent.push(selected);
+  return '<section class="panel" id="sb-inbound-history"><h2>Delivery history</h2>' + (recent.length ?
+    '<p>Showing ' + recent.length + ' of ' + deliveries.length + ' deliveries. Select an older reference to see its full record.</p>' +
+    recent.map(d => '<article class="sb-receipt"><h3>' + esc(d.reference) + ' · ' + esc(d.status) +
+      '</h3><p>Opened ' + stamp(d.openedAt) + (d.closedAt == null ? '' : ' · Closed ' + stamp(d.closedAt)) +
+      '</p>' + (d.closeReason ? '<p>Closed short · ' + esc(d.closeReason) + '</p>' : '') + deliveryLines(d.lines) +
+      (d.receipts.length ? table(['Packing slip', 'Received', 'SKU', 'Accepted', 'Damaged'], d.receipts.flatMap(r =>
+        r.lines.map(l => [esc(r.slip), stamp(r.at), esc(l.sku), l.accepted, l.damaged]))) : '<p>No packing slips recorded.</p>') + '</article>').join('') :
+    '<p>No deliveries recorded.</p>') + '</section>';
+}
+function deliveryPreview(review) {
+  if (!review) return '';
+  const { cmd, result } = review;
+  let summary;
+  if (cmd.type === 'openDelivery') {
+    summary = '<h3>Review expected delivery</h3><p>Open ' + esc(result.reference) +
+      ' for the expected quantities below. Shelf stock changes when a packing slip is received.</p>';
+  } else if (cmd.type === 'receiveDelivery') {
+    summary = '<h3>Review packing slip ' + esc(cmd.slip) + '</h3><p>Receive against ' + esc(result.reference) +
+      '. Accepted units go on the shelf. Damaged units count toward the delivery and stay outside sellable stock.</p>' +
+      table(['SKU on this slip', 'Add to shelf', 'Damaged'], cmd.lines.map(l => [esc(l.sku), l.accepted, l.damaged])) +
+      '<p>' + (result.status === 'received' ? 'This slip completes the delivery.' : 'The delivery stays open for the remaining units.') + '</p>';
+  } else {
+    summary = '<h3>Review short close</h3><p>Close ' + esc(result.reference) + ' with the outstanding units below. ' +
+      'Later packing slips cannot be added. Shelf counts stay unchanged.</p><p>Reason · ' + esc(cmd.reason) + '</p>';
+  }
+  return '<div class="sb-quote">' + summary + '<h4>Delivery balances after confirmation</h4>' + deliveryLines(result.lines) +
+    '<p>This action preserves payment balances and existing shortage cases.</p><div class="sb-buttons">' +
+    action(cmd.type === 'openDelivery' ? 'Confirm expected delivery' : cmd.type === 'receiveDelivery' ? 'Confirm packing slip' : 'Confirm short close',
+      'data-sb="inbound-confirm" id="sb-inbound-confirm"', true) +
+    action('Back to entry', 'data-sb="inbound-back" id="sb-inbound-back"') + '</div></div>';
+}
+function inboundCount(kind, sku, values, stale = false) {
+  return '<input id="sb-' + kind + '-' + esc(sku) + '" data-inbound-kind="' + kind + '" data-sku="' + esc(sku) +
+    '" aria-label="' + kind + ' units for ' + esc(sku) + '" type="number" min="' + (kind === 'expected' ? 1 : 0) +
+    '" max="1000" step="1" value="' + esc(values.get(sku) ?? '') + '"' + (stale ? ' readonly' : '') + '>';
+}
+function receiving(view, draft) {
+  const deliveries = view.deliveries ?? [];
+  const selected = deliveries.find(d => d.id === draft.id);
+  const open = selected?.status === 'open';
+  const queue = [...deliveries].reverse().map(d => [d.id, d.reference + ' · ' + d.status]);
+  const selectedPanel = '<section class="panel"><h2>Receive a delivery</h2>' + (deliveries.length ?
+    '<label>Delivery reference <select id="sb-inbound-select">' + options(queue, draft.id) + '</select></label>' +
+    (open ? '<form id="sb-slip-form"><label>Packing slip <input id="sb-inbound-slip" maxlength="80" required value="' +
+      esc(draft.slip) + '"' + (draft.stale ? ' readonly' : '') + '></label>' +
+      table(['SKU', 'Outstanding', 'Accepted (sellable)', 'Damaged'], selected.lines.filter(l => l.remaining > 0).map(l =>
+        [esc(l.sku), l.remaining, inboundCount('accepted', l.sku, draft.accepted, draft.stale),
+          inboundCount('damaged', l.sku, draft.damaged, draft.stale)])) +
+      (draft.stale ? '<p>The delivery changed after you started. Check the latest balances and re-enter this slip.</p>' +
+        action('Start fresh packing slip', 'data-sb="inbound-restart" id="sb-inbound-restart"') : submit('Review packing slip')) +
+      '</form><form id="sb-close-delivery-form"><h3>Close with a shortfall</h3><label>Reason for closing short <input id="sb-inbound-reason" maxlength="80" required value="' +
+      esc(draft.reason) + '"></label>' + submit('Review short close') + '</form>' : '<p>This delivery is closed. Its balances and slips appear in Delivery history.</p>') :
+    '<p>Open an expected delivery before recording a slip.</p>') + '</section>';
+  return '<section class="panel"><h2>Expected delivery</h2><p>Enter expected units for up to 12 items. Leave other items blank.</p>' +
+    '<form id="sb-expected-form"><label>Inbound reference <input id="sb-inbound-ref" maxlength="80" required value="' +
+    esc(draft.reference) + '"></label>' + table(['Catalog item', 'Expected units'], view.catalog.map(p =>
+      [esc(p.sku) + '<small>' + esc(p.name) + '</small>', inboundCount('expected', p.sku, draft.expected)])) +
+    submit('Review expected delivery') + '</form></section>' + selectedPanel +
+    '<div id="sb-inbound-preview" tabindex="-1">' + deliveryPreview(draft.review) + '</div>' + deliveryHistory(deliveries, selected);
+}
 function settlementHistory(view) {
   const orders = view.orders.filter(o => o.settlement).sort((a,b) => b.settlement.at - a.settlement.at);
   return '<section class="panel" id="sb-settlement-history"><h2>Shopper settlement history</h2>' +
@@ -3864,6 +4068,36 @@ function mountMerchant(main) {
   let reviewedReturn;
   let requestDraft;
   const decisionDraft = {};
+  const inbound = { reference: '', expected: new Map(), review: null };
+  function resetInbound(delivery) {
+    Object.assign(inbound, { id: delivery?.id, revision: delivery?.revision, editing: false, stale: false,
+      slip: '', accepted: new Map(), damaged: new Map(), reason: '' });
+  }
+  resetInbound();
+  function syncInbound() {
+    const deliveries = view.deliveries ?? [];
+    const selected = deliveries.find(d => d.id === inbound.id);
+    const cmd = inbound.review?.cmd;
+    if (cmd?.type === 'openDelivery' && deliveries.some(d => d.reference === cmd.reference)) {
+      inbound.review = null;
+      showMessage('That reference was opened elsewhere. Review the delivery list.');
+    }
+    if (!selected) {
+      resetInbound([...deliveries].reverse().find(d => d.status === 'open') ?? deliveries.at(-1));
+    } else if (inbound.revision !== selected.revision) {
+      if (cmd && cmd.type !== 'openDelivery') inbound.review = null;
+      if (inbound.editing && !inbound.stale) {
+        inbound.stale = true;
+        inbound.reason = '';
+        showMessage('The delivery changed. Check the latest quantities before continuing.');
+      }
+      if (!inbound.editing) resetInbound(selected);
+    }
+  }
+  function invalidateInboundPreview() {
+    inbound.review = null;
+    by('sb-inbound-preview')?.replaceChildren();
+  }
   function resetDecision(claimId = '') {
     Object.assign(decisionDraft, { claimId, decision: '', disposition: '', reason: '', preview: null });
   }
@@ -3944,6 +4178,7 @@ function mountMerchant(main) {
   function draw(preserveFields = false) {
     if (!active || !view) return;
     syncRequests();
+    if (desk === 'Receiving') syncInbound();
     const focus = document.activeElement;
     const focusedId = content.contains(focus) ? focus.id : '';
     const saved = preserveFields && desk === 'Operations' ?
@@ -3978,7 +4213,8 @@ function mountMerchant(main) {
     by('sb-now').textContent = stamp(view.now);
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
     content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote, available, requestDraft) :
-      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage, decisionDraft) : journal(view, recovery, linkedCase, linkedExchange);
+      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage, decisionDraft) :
+      desk === 'Receiving' ? receiving(view, inbound) : journal(view, recovery, linkedCase, linkedExchange);
     if (focusLinkedHistory && desk === 'Journal') {
       focusLinkedHistory = false;
       by(linkedExchange ? 'sb-exchange-history' : 'sb-shortage-history').focus();
@@ -4126,6 +4362,33 @@ function mountMerchant(main) {
       showMessage(error.message || 'The available-item review could not be opened.');
     }
   }
+  function reviewInbound(form) {
+    invalidateInboundPreview();
+    const common = { actor: 'merchant', requestId: newRequestId() };
+    let command;
+    if (form === 'sb-expected-form') {
+      const lines = [...inbound.expected].filter(([, qty]) => qty !== '').map(([sku, qty]) => ({ sku, expected: Number(qty) }));
+      command = { ...common, type: 'openDelivery', reference: inbound.reference, lines };
+    } else {
+      const selected = view.deliveries?.find(d => d.id === inbound.id);
+      if (!selected || selected.status !== 'open') throw new Error('Choose an open delivery.');
+      if (inbound.stale || inbound.revision !== selected.revision) throw new Error('This delivery changed. Start fresh before confirming.');
+      const target = { ...common, deliveryId: selected.id, expectedRevision: inbound.revision };
+      if (form === 'sb-slip-form') {
+        const lines = selected.lines.map(({sku}) => ({ sku, accepted: Number(inbound.accepted.get(sku) || 0),
+          damaged: Number(inbound.damaged.get(sku) || 0) })).filter(l => l.accepted !== 0 || l.damaged !== 0);
+        command = { ...target, type: 'receiveDelivery', slip: inbound.slip, lines };
+      } else command = { ...target, type: 'closeDelivery', reason: inbound.reason.trim() };
+    }
+    const simulated = merchantApply(view.journal, command);
+    const cmd = simulated.events.at(-1);
+    const id = cmd.type === 'openDelivery' ? cmd.requestId : cmd.deliveryId;
+    const result = merchantView(simulated).deliveries.find(d => d.id === id);
+    inbound.review = { cmd, result, form };
+    draw();
+    by('sb-inbound-preview').focus();
+    showMessage('Review the delivery balances, then confirm.');
+  }
   function reviewRequest() {
     if (desk !== 'Shop' || !requestDraft) return;
     const order = view.orders.find(o => o.id === requestDraft.orderId && o.shopper === shopper && o.status === 'completed');
@@ -4254,12 +4517,22 @@ function mountMerchant(main) {
     showMessage('');
   }
   shell.addEventListener('focusin', event => {
+    if (event.target.closest('#sb-slip-form,#sb-close-delivery-form')) inbound.editing = true;
     if (event.target.id === 'sb-shortage-count' && shortage.expectedSeq == null)
       shortage.expectedSeq = Number(event.target.dataset.seq);
     if (event.target.hasAttribute('data-count-sku')) observeCount(event.target);
   });
   shell.addEventListener('input', event => {
-    if (event.target.closest('#sb-request-form') && requestDraft) {
+    if (event.target.closest('#sb-expected-form,#sb-slip-form,#sb-close-delivery-form')) {
+      invalidateInboundPreview();
+      const field = event.target;
+      const kind = field.dataset.inboundKind;
+      if (field.closest('#sb-slip-form,#sb-close-delivery-form')) inbound.editing = true;
+      if (kind) inbound[kind].set(field.dataset.sku, field.value);
+      else if (field.id === 'sb-inbound-ref') inbound.reference = field.value;
+      else if (field.id === 'sb-inbound-slip') inbound.slip = field.value;
+      else if (field.id === 'sb-inbound-reason') inbound.reason = field.value;
+    } else if (event.target.closest('#sb-request-form') && requestDraft) {
       requestDraft.preview = null;
       by('sb-request-preview')?.replaceChildren();
       if (event.target.id === 'sb-request-quantity') requestDraft.quantity = event.target.value;
@@ -4293,7 +4566,14 @@ function mountMerchant(main) {
   });
   shell.addEventListener('change', event => {
     const { id, value } = event.target;
-    if (id === 'sb-request-remedy' && requestDraft) {
+    if (id === 'sb-inbound-select') {
+      if (inbound.id !== value) {
+        invalidateInboundPreview();
+        resetInbound(view.deliveries?.find(d => d.id === value));
+        draw();
+        showMessage('Selected delivery loaded.');
+      }
+    } else if (id === 'sb-request-remedy' && requestDraft) {
       Object.assign(requestDraft, { remedy: value, preview: null });
       draw();
     } else if (id === 'sb-request-sku' && requestDraft) {
@@ -4344,6 +4624,8 @@ function mountMerchant(main) {
     const button = event.target.closest('button');
     if (!button || button.disabled || busy || !view) return;
     if (button.dataset.desk) {
+      invalidateInboundPreview();
+      if (desk === 'Receiving' && button.dataset.desk !== desk) resetInbound(view.deliveries?.find(d => d.id === inbound.id));
       requestDraft = undefined;
       resetDecision();
       closeAvailable();
@@ -4359,7 +4641,29 @@ function mountMerchant(main) {
       return;
     }
     const kind = button.dataset.sb;
-    if (kind === 'start-request' && desk === 'Shop') {
+    if (kind === 'inbound-restart' && desk === 'Receiving') {
+      invalidateInboundPreview();
+      resetInbound(view.deliveries?.find(d => d.id === inbound.id));
+      draw();
+      by('sb-inbound-slip')?.focus();
+      showMessage('Enter this packing slip against the current outstanding quantities.');
+    } else if (kind === 'inbound-back' && inbound.review) {
+      const form = inbound.review.form;
+      invalidateInboundPreview();
+      by(form)?.querySelector('input')?.focus();
+      showMessage('Review cancelled. The entry is available to edit.');
+    } else if (kind === 'inbound-confirm' && desk === 'Receiving' && inbound.review) {
+      const { cmd } = inbound.review;
+      invalidateInboundPreview();
+      const notices = { openDelivery: 'Expected delivery opened.', receiveDelivery: 'Packing slip recorded.', closeDelivery: 'Delivery closed short.' };
+      writeChange(() => changeMerchant(cmd), notices[cmd.type], () => {
+        if (cmd.type === 'openDelivery') {
+          inbound.reference = '';
+          inbound.expected.clear();
+          if (!inbound.editing) resetInbound(view.deliveries.find(d => d.id === cmd.requestId));
+        } else resetInbound(view.deliveries.find(d => d.id === cmd.deliveryId));
+      });
+    } else if (kind === 'start-request' && desk === 'Shop') {
       const order = view.orders.find(o => o.shopper === shopper && o.id === button.dataset.order && o.status === 'completed');
       const line = order?.lines.find(l => returnableQuantity(l) > 0);
       if (!line) return;
@@ -4482,6 +4786,9 @@ function mountMerchant(main) {
     const req = { requestId: newRequestId() };
     try {
       switch (event.target.id) {
+        case 'sb-expected-form':
+        case 'sb-slip-form':
+        case 'sb-close-delivery-form': reviewInbound(event.target.id); break;
         case 'sb-basket': review(); break;
         case 'sb-return-form': reviewReturn(); break;
         case 'sb-request-form': reviewRequest(); break;
