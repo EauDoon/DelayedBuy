@@ -1,4 +1,4 @@
-import { merchantView, stocktakeReview } from '../core/merchant.mjs';
+import { merchantView, stocktakeReview, partialSettlementReview } from '../core/merchant.mjs';
 import { buildMerchantAudit, readMerchantBackup, recoveryPlan, merchantBackupByteLimit } from '../core/recovery.mjs';
 import { readMerchant, changeMerchant, restoreMerchant, subscribeMerchant } from './merchant-store.mjs';
 
@@ -42,23 +42,53 @@ function returnHistory(order) {
 function allocation(item) {
   return item.shortageCaseId ? '0 · paused<small>Book less held: ' + (item.onHand - item.reserved) + '</small>' : item.available;
 }
-function receipt(order, operator, catalog = []) {
+function caseLink(id) {
+  return '<a href="#sandbox/case/' + esc(id) + '" target="_blank" rel="noopener">Case ' + esc(id) + '</a>';
+}
+function fulfilledQuantity(line) { return line.fulfilledQuantity ?? line.quantity; }
+function settlementReceipt(order) {
+  const settlement = order.settlement;
+  const rows = order.lines.map(line => [esc(line.name) + '<small>' + esc(line.sku) + '</small>', line.quantity,
+    money(line.priceCents), fulfilledQuantity(line), line.releasedQuantity || 0, line.shortageCaseId ? caseLink(line.shortageCaseId) : '—']);
+  return '<section class="sb-settlement"><h4>Available items purchased</h4><p>Shopper ' + esc(order.shopper) + ' confirmed on ' +
+    stamp(settlement.at) + '.</p>' + table(['Item', 'Originally held', 'Locked price', 'Fulfilled', 'Released', 'Shortage'], rows) +
+    '<p>Purchase paid ' + money(settlement.paidCents) + ' · Refunded on release ' + money(settlement.refundedCents) + '.</p></section>';
+}
+function availablePreview(view, order, review) {
+  const rows = review.lines.map((line, i) => {
+    const opened = line.caseId && view.entries.find(p => p.kind === 'shortage opened' && p.caseId === line.caseId);
+    return [esc(order.lines[i].name) + '<small>' + esc(line.sku) + '</small>', line.quantity, money(line.priceCents),
+      line.decision === 'buy' ? 'Purchase' : 'Release', money(line.quantity * line.priceCents),
+      opened ? esc(opened.reason) + '<small>' + caseLink(line.caseId) + '</small>' : 'Available'];
+  });
+  const target = 'data-order="' + esc(order.id) + '"';
+  return '<section class="sb-quote" id="sb-available-preview" tabindex="-1"><h4>Review your available items</h4><p>Receipt ' +
+    esc(order.id) + ' · Original hold ' + money(order.totalCents) + '</p>' +
+    table(['Original item', 'Units', 'Locked unit price', 'Decision', 'Line amount', 'Availability'], rows) +
+    '<p><strong>Pay ' + money(review.paidCents) + ' · Refund ' + money(review.refundedCents) +
+    '</strong></p><p>Confirming closes this entire reservation. The available items become a completed purchase. The shortage items are released and their held funds return to the shopper.</p>' +
+    '<div class="sb-buttons">' + action('Confirm available items', 'id="sb-available-confirm" data-sb="confirm-available" ' + target, true) +
+    action('Back to receipt', 'data-sb="back-available" ' + target) + '</div></section>';
+}
+function receipt(order, operator, catalog = [], previewHtml = '') {
   const open = order.status === 'cooling' || order.status === 'ready';
   const paused = open && order.lines.filter(l => catalog.some(p => p.sku === l.sku && p.shortageCaseId)).map(l => l.sku);
   const blocked = paused && paused.length > 0;
   const target = 'data-order="' + esc(order.id) + '"';
   const cancel = open ? action(operator ? 'Release reservation' : 'Cancel reservation', 'data-sb="cancel" ' + target) : '';
+  const eligible = !operator && order.status === 'ready' && blocked && paused.length < order.lines.length;
+  const review = eligible && !previewHtml ? action('Review available items', 'data-sb="review-available" ' + target) : '';
   const complete = !operator && open ? action('Complete purchase', 'data-sb="complete" ' + target +
     (order.status === 'ready' && !blocked ? '' : ' disabled'), true) : '';
   return '<article class="sb-receipt" data-receipt="' + esc(order.id) + '"><div class="sb-receipt-head"><h3>Shopper ' + esc(order.shopper) +
-    ' · ' + money(order.totalCents) + '</h3><strong>' + esc(statuses[order.status]) + '</strong></div><p class="sb-ref">Receipt ' +
-    esc(order.id) + '</p><p>' + lineSummary(order.lines) + '</p><dl class="sb-dates"><div><dt>Reserved</dt><dd>' +
+    ' · ' + (order.settlement ? 'Original hold ' : '') + money(order.totalCents) + '</h3><strong>' + esc(statuses[order.status]) + '</strong></div><p class="sb-ref">Receipt ' +
+    esc(order.id) + '</p>' + (order.settlement ? settlementReceipt(order) : '<p>' + lineSummary(order.lines) + '</p>') + '<dl class="sb-dates"><div><dt>Reserved</dt><dd>' +
     stamp(order.createdAt) + '</dd></div><div><dt>Ready</dt><dd>' + stamp(order.readyAt) + '</dd></div><div><dt>Expires</dt><dd>' +
     stamp(order.expiresAt) + '</dd></div></dl>' + (blocked ? '<p>Completion paused for shortage on ' + esc(paused.join(', ')) +
-      '. Your original expiry and cancellation option still apply.</p>' : '') + (open ? '<div class="sb-buttons">' + complete + cancel + '</div>' :
+      '. Your original expiry and cancellation option still apply.</p>' : '') + (open ? '<div class="sb-buttons">' + complete + review + cancel + '</div>' + previewHtml :
       '<p>Closed ' + stamp(order.closedAt) + ' by ' + esc(order.closedBy) + '.</p>') + returnHistory(order) + '</article>';
 }
-function shop(view, shopper, cooling, basket, quote) {
+function shop(view, shopper, cooling, basket, quote, available) {
   const catalog = view.catalog.map(p => [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), allocation(p),
     '<input id="sb-qty-' + esc(p.sku) + '" data-quantity="' + esc(p.sku) + '" aria-label="Quantity for ' + esc(p.name) +
     '" type="number" min="0" max="99" step="1" value="' + esc(basket.get(p.sku) || 0) + '">']);
@@ -67,7 +97,8 @@ function shop(view, shopper, cooling, basket, quote) {
     options([['A', 'Shopper A'], ['B', 'Shopper B']], shopper) + '</select></label><label>Cooling-off period <select id="sb-hours">' +
     hoursOptions(cooling) + '</select></label></div>' + table(['Item', 'Unit price', 'Allocatable', 'Quantity'], catalog) +
     submit('Review basket') + '</form><div id="sb-quote">' + quoteHtml(quote) + '</div></section><section class="panel" id="sb-receipts"><h2>Receipts for Shopper ' +
-    esc(shopper) + '</h2>' + (orders.length ? orders.map(o => receipt(o, false, view.catalog)).join('') : '<p>No reservations yet.</p>') + '</section>';
+    esc(shopper) + '</h2>' + (orders.length ? orders.map(o => receipt(o, false, view.catalog,
+      available?.orderId === o.id ? availablePreview(view, o, available.review) : '')).join('') : '<p>No reservations yet.</p>') + '</section>';
 }
 function quoteHtml(quote) {
   if (!quote) return '';
@@ -82,20 +113,21 @@ function quoteHtml(quote) {
 function saleLine(view, draft) {
   const sales = view.orders.filter(o => o.status === 'completed').reverse();
   const order = sales.find(o => o.id === draft.orderId) ?? sales[0];
-  const line = order?.lines.find(l => l.sku === draft.sku) ??
-    order?.lines.find(l => (l.returnedQuantity || 0) < l.quantity) ?? order?.lines[0];
-  return { sales, order, line };
+  const sold = order?.lines.filter(l => fulfilledQuantity(l) > 0) ?? [];
+  const line = sold.find(l => l.sku === draft.sku) ??
+    sold.find(l => (l.returnedQuantity || 0) < fulfilledQuantity(l)) ?? sold[0];
+  return { sales, order, sold, line };
 }
 function returnDesk(view, draft, reviewed) {
-  const { sales, order, line } = saleLine(view, draft);
+  const { sales, order, sold, line } = saleLine(view, draft);
   const heading = '<h2>Sale returns</h2>';
   if (!order) return heading + '<p>Complete a purchase to review a return against its receipt.</p>';
-  const available = line.quantity - (line.returnedQuantity || 0);
-  const saleOptions = sales.map(o => [o.id, 'Shopper ' + o.shopper + ' · ' + money(o.totalCents) + ' · ' + o.id]);
-  const skuOptions = order.lines.map(l => [l.sku, l.sku + ' · ' + l.name]);
+  const available = fulfilledQuantity(line) - (line.returnedQuantity || 0);
+  const saleOptions = sales.map(o => [o.id, 'Shopper ' + o.shopper + ' · ' + money(o.settlement?.paidCents ?? o.totalCents) + ' · ' + o.id]);
+  const skuOptions = sold.map(l => [l.sku, l.sku + ' · ' + l.name]);
   return heading + '<form id="sb-return-form"><div class="sb-fields"><label>Sale receipt <select id="sb-return-order">' +
     options(saleOptions, order.id) + '</select></label><label>Purchased item <select id="sb-return-sku">' +
-    options(skuOptions, line.sku) + '</select></label></div><p>' + available + ' of ' + line.quantity + ' units returnable at ' +
+    options(skuOptions, line.sku) + '</select></label></div><p>' + available + ' of ' + fulfilledQuantity(line) + ' purchased units returnable at ' +
     money(line.priceCents) + ' per unit on the original receipt.</p>' + (available > 0 ?
     '<div class="sb-fields"><label>Return quantity <input id="sb-return-quantity" type="number" min="1" step="1" max="' + available +
     '" value="' + esc(draft.quantity) + '" required></label><label>Stock disposition <select id="sb-return-disposition">' +
@@ -213,19 +245,19 @@ function shortageDesk(view, draft) {
     action('Start fresh count', 'id="sb-shortage-recount" data-sb="fresh-case-count"') +
     '</form><div id="sb-shortage-preview" tabindex="-1">' + caseReview(view, item, draft) + '</div></section>';
 }
-function shortageHistory(view) {
+function shortageHistory(view, linkedCase) {
   const cases = new Map();
   for (const e of view.entries) {
     if (e.kind === 'shortage opened') cases.set(e.caseId, { opened: e });
     if (e.kind === 'shortage resolved') cases.get(e.caseId).closed = e;
   }
-  const recent = [...cases.values()].reverse().slice(0, 25);
-  return '<section class="panel" id="sb-shortage-history"><h2>Shortage case history</h2>' + (recent.length ?
-    '<p>Latest ' + recent.length + ' of ' + cases.size + ' cases.</p>' + recent.map(({ opened, closed }) =>
+  const recent = linkedCase ? (cases.has(linkedCase) ? [cases.get(linkedCase)] : []) : [...cases.values()].reverse().slice(0, 25);
+  return '<section class="panel" id="sb-shortage-history" tabindex="-1"><h2>Shortage case history</h2>' + (recent.length ?
+    (linkedCase ? '' : '<p>Latest ' + recent.length + ' of ' + cases.size + ' cases.</p>') + recent.map(({ opened, closed }) =>
       '<article class="sb-receipt"><h3>' + esc(opened.sku) + ' · ' + (closed ? 'Resolved' : 'Open') + '</h3><p class="sb-ref">Case ' +
       esc(opened.caseId) + '</p>' + table(['Action', 'Time', 'Book before', 'Held', 'Observed', 'Book movement', 'Reason'],
         (closed ? [opened, closed] : [opened]).map(e => [esc(e.kind), stamp(e.at), e.recorded, e.reservedAtCount, e.counted,
-          e.deltaOnHand, esc(e.reason)])) + '</article>').join('') : '<p>No cases recorded.</p>') + '</section>';
+          e.deltaOnHand, esc(e.reason)])) + '</article>').join('') : '<p>' + (linkedCase ? 'This case is unavailable in this browser’s journal.' : 'No cases recorded.') + '</p>') + '</section>';
 }
 function operations(view, draft, reviewed, stocktake, shortage) {
   const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
@@ -272,7 +304,15 @@ function recoveryPanel(recovery) {
   }
   return picker + '<div id="sb-recovery-preview" tabindex="-1">' + detail + '</div></section>';
 }
-function journal(view, recovery) {
+function settlementHistory(view) {
+  const orders = view.orders.filter(o => o.settlement).sort((a,b) => b.settlement.at - a.settlement.at);
+  return '<section class="panel" id="sb-settlement-history"><h2>Shopper settlement history</h2>' +
+    (orders.length ? '<p>Latest ' + Math.min(25, orders.length) + ' of ' + orders.length + ' available-item purchases.</p>' +
+      orders.slice(0,25).map(o => '<article class="sb-receipt"><h3>Receipt ' + esc(o.id) + '</h3>' + settlementReceipt(o) +
+        '<p>Later sale returns ' + money(o.returnedCents || 0) + ' · Net paid ' + money(o.netPaidCents) + '.</p></article>').join('') :
+      '<p>No available-item purchases recorded.</p>') + '</section>';
+}
+function journal(view, recovery, linkedCase) {
   const rec = view.reconciliation;
   const amounts = ['funded', 'held', 'paid', 'refunded'];
   const totals = amounts.map(k => '<div><dt>' + k + '</dt><dd>' + money(rec[k + 'Cents']) + '</dd></div>').join('');
@@ -287,7 +327,7 @@ function journal(view, recovery) {
     '</strong> · ' + view.catalog.length + ' items, ' + view.orders.length + ' receipts, ' + view.entries.length +
     ' postings.</p><dl class="sb-totals">' + totals + '</dl><p>Funded equals held plus net paid plus refunded. Refunds include reservation releases and sale returns. Gross sold units include later returns.</p>' +
     rec.issues.map(i => '<p>' + esc(i) + '</p>').join('') + action('Download audit JSON', 'data-sb="export"') +
-    '</section>' + recoveryPanel(recovery) + stocktakeHistory(view) + shortageHistory(view) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
+    '</section>' + recoveryPanel(recovery) + stocktakeHistory(view) + shortageHistory(view, linkedCase) + settlementHistory(view) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
     ' inventory and money postings. The download covers the entire journal.</p>' +
     table(['Entry', 'Time', 'Movement', 'Receipt', 'SKU', 'On-hand Δ', 'Reserved Δ', 'Funded Δ', 'Held Δ', 'Paid Δ', 'Refunded Δ'], entries) +
     '</section><section class="panel"><h2>Accepted commands</h2><p>Showing the latest ' + commands.length + ' of ' +
@@ -330,7 +370,15 @@ export function mountMerchant(main) {
   const content = by('sb-content');
   const message = by('sb-message');
   const baskets = { A: new Map(), B: new Map() };
-  let view, quote, desk = 'Shop', shopper = 'A', cooling = 24;
+  let linkedCase = location.hash.match(/^#sandbox\/case\/([A-Za-z0-9_-]{1,80})$/)?.[1];
+  let focusLinkedCase = Boolean(linkedCase);
+  let view, quote, desk = linkedCase ? 'Journal' : 'Shop', shopper = 'A', cooling = 24;
+  let available;
+  let choiceEpoch = 0;
+  function closeAvailable() {
+    choiceEpoch++;
+    available = undefined;
+  }
   let active = true, busy = false, epoch = 0;
   let recovery;
   const returnDraft = { orderId: '', sku: '', quantity: '1', disposition: 'restock', reason: '' };
@@ -379,6 +427,17 @@ export function mountMerchant(main) {
     const focusedId = content.contains(focus) ? focus.id : '';
     const saved = preserveFields && desk === 'Operations' ?
       [...content.querySelectorAll('input,select')].filter(el => !el.closest('#sb-returns,#sb-stocktake,#sb-shortages')).map(el => [el.id, el.value]) : [];
+    if (available) {
+      let valid = false;
+      try {
+        valid = desk === 'Shop' && shopper === available.actor &&
+          JSON.stringify(partialSettlementReview(view, available.orderId, shopper)) === JSON.stringify(available.review);
+      } catch { /* The order closed, expired, or ceased to be a mixed shortage. */ }
+      if (!valid) {
+        closeAvailable();
+        showMessage('The receipt or shortage changed. Review the current options before deciding.');
+      }
+    }
     if (shortage.preview && shortage.expectedSeq !== (stockRevisions(view).get(shortage.sku) || 0)) {
       cancelCaseReview();
       showMessage('This SKU changed. Start a fresh count before reviewing the case.');
@@ -397,8 +456,12 @@ export function mountMerchant(main) {
     }
     by('sb-now').textContent = stamp(view.now);
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
-    content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote) :
-      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage) : journal(view, recovery);
+    content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote, available) :
+      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage) : journal(view, recovery, linkedCase);
+    if (focusLinkedCase && by('sb-shortage-history')) {
+      focusLinkedCase = false;
+      by('sb-shortage-history').focus();
+    }
     if (by('sb-shortage-sku')) shortage.sku = by('sb-shortage-sku').value;
     if (by('sb-return-order')) {
       returnDraft.orderId = by('sb-return-order').value;
@@ -408,6 +471,7 @@ export function mountMerchant(main) {
     if (focusedId) by(focusedId)?.focus({ preventScroll: true });
   }
   function unavailable(error) {
+    closeAvailable();
     cancelCaseReview();
     cancelCountReview();
     reviewedReturn = undefined;
@@ -487,6 +551,7 @@ export function mountMerchant(main) {
   async function writeChange(apply, success, after) {
     if (busy || !view) return;
     busy = true;
+    closeAvailable();
     setInteractive(false);
     ++epoch;
     shell.setAttribute('aria-busy', 'true');
@@ -527,12 +592,31 @@ export function mountMerchant(main) {
     shell.querySelector('[data-sb="reserve"]').focus();
     showMessage('Review the prices and deadlines, then reserve your basket.');
   }
+  async function reviewAvailable(orderId) {
+    closeAvailable();
+    const ticket = choiceEpoch;
+    const actor = shopper;
+    try {
+      const current = await readMerchant();
+      if (!active || busy || ticket !== choiceEpoch || desk !== 'Shop' || shopper !== actor) return;
+      view = current;
+      const review = partialSettlementReview(view, orderId, actor);
+      available = { orderId, actor, review, requestId: newRequestId() };
+      draw();
+      by('sb-available-preview').focus();
+      showMessage('Review the purchased and released lines before confirming.');
+    } catch (error) {
+      if (!active || desk !== 'Shop' || ticket !== choiceEpoch) return;
+      draw();
+      showMessage(error.message || 'The available-item review could not be opened.');
+    }
+  }
   function reviewReturn() {
     const { order, line } = saleLine(view, returnDraft);
     if (!line) throw new Error('Select a completed sale and a purchased item.');
     const expectedReturned = line.returnedQuantity || 0;
     const quantity = Number(returnDraft.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > line.quantity - expectedReturned)
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > fulfilledQuantity(line) - expectedReturned)
       throw new Error('Enter a quantity within the remaining units for this receipt.');
     const reason = returnDraft.reason.trim();
     if (!reason) throw new Error('Enter a reason for this return.');
@@ -671,6 +755,7 @@ export function mountMerchant(main) {
     } else if (event.target.id === 'sb-recovery-file') {
       previewFile(event.target.files[0]);
     } else if (event.target.id === 'sb-shopper') {
+      closeAvailable();
       shopper = event.target.value;
       clearQuote();
       draw();
@@ -683,6 +768,8 @@ export function mountMerchant(main) {
     const button = event.target.closest('button');
     if (!button || button.disabled || busy || !view) return;
     if (button.dataset.desk) {
+      closeAvailable();
+      linkedCase = undefined;
       cancelCaseReview();
       cancelCountReview();
       clearReturnReview();
@@ -693,7 +780,19 @@ export function mountMerchant(main) {
       return;
     }
     const kind = button.dataset.sb;
-    if (kind === 'open-shortage-desk' && stocktake.shortSku) {
+    if (kind === 'review-available' && desk === 'Shop') {
+      reviewAvailable(button.dataset.order);
+    } else if (kind === 'back-available' && desk === 'Shop') {
+      const id = button.dataset.order;
+      closeAvailable();
+      draw();
+      shell.querySelector('[data-sb="review-available"][data-order="' + CSS.escape(id) + '"]')?.focus();
+      showMessage('Reservation remains open.');
+    } else if (kind === 'confirm-available' && desk === 'Shop' && available?.actor === shopper &&
+        available.orderId === button.dataset.order) {
+      const { orderId, actor, review, requestId } = available;
+      commit({ type: 'settlePartial', requestId, orderId, actor, ...review }, 'Available items purchased. The remaining held funds were refunded.');
+    } else if (kind === 'open-shortage-desk' && stocktake.shortSku) {
       const sku = stocktake.shortSku;
       const observed = stocktake.counts.get(sku);
       resetCaseCount(sku);

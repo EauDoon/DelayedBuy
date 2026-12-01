@@ -1,0 +1,214 @@
+{
+  "schema": "delayedbuy-merchant-audit/v5",
+  "currency": "SGD",
+  "moneyUnit": "cents",
+  "now": 1768186800000,
+  "catalog": [
+    {
+      "sku": "ARC",
+      "name": "Arc table lamp",
+      "priceCents": 18000,
+      "onHand": 1,
+      "reserved": 0,
+      "sold": 0,
+      "available": 1
+    },
+    {
+      "sku": "TRAY",
+      "name": "Desk tray",
+      "priceCents": 4500,
+      "onHand": 4,
+      "reserved": 1,
+      "sold": 0,
+      "available": 3
+    },
+    {
+      "sku": "MUG",
+      "name": "Stoneware mug",
+      "priceCents": 2400,
+      "onHand": 6,
+      "reserved": 2,
+      "sold": 0,
+      "available": 0,
+      "shortageCaseId": "cdbd5476a80421f982a6fbb1"
+    }
+  ],
+  "orders": [
+    {
+      "id": "e23926a4e7dc2068aee19cbf",
+      "shopper": "A",
+      "lines": [
+        {
+          "sku": "TRAY",
+          "name": "Desk tray",
+          "quantity": 1,
+          "priceCents": 4500
+        },
+        {
+          "sku": "MUG",
+          "name": "Stoneware mug",
+          "quantity": 2,
+          "priceCents": 2400
+        }
+      ],
+      "totalCents": 9300,
+      "status": "ready",
+      "createdAt": 1768183200000,
+      "readyAt": 1768186800000,
+      "expiresAt": 1768273200000,
+      "closedAt": null,
+      "closedBy": null
+    }
+  ],
+  "entries": [
+    {
+      "seq": 1,
+      "at": 1768183200000,
+      "kind": "opening stock",
+      "requestId": null,
+      "orderId": null,
+      "sku": "ARC",
+      "deltaOnHand": 1,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 2,
+      "at": 1768183200000,
+      "kind": "opening stock",
+      "requestId": null,
+      "orderId": null,
+      "sku": "TRAY",
+      "deltaOnHand": 4,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 3,
+      "at": 1768183200000,
+      "kind": "opening stock",
+      "requestId": null,
+      "orderId": null,
+      "sku": "MUG",
+      "deltaOnHand": 6,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 4,
+      "at": 1768183200000,
+      "kind": "reserve",
+      "requestId": "e23926a4e7dc2068aee19cbf",
+      "orderId": "e23926a4e7dc2068aee19cbf",
+      "sku": "TRAY",
+      "deltaOnHand": 0,
+      "deltaReserved": 1,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 5,
+      "at": 1768183200000,
+      "kind": "reserve",
+      "requestId": "e23926a4e7dc2068aee19cbf",
+      "orderId": "e23926a4e7dc2068aee19cbf",
+      "sku": "MUG",
+      "deltaOnHand": 0,
+      "deltaReserved": 2,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 6,
+      "at": 1768183200000,
+      "kind": "fund",
+      "requestId": "e23926a4e7dc2068aee19cbf",
+      "orderId": "e23926a4e7dc2068aee19cbf",
+      "sku": null,
+      "deltaOnHand": 0,
+      "deltaReserved": 0,
+      "fundedCents": 9300,
+      "heldCents": 9300,
+      "paidCents": 0,
+      "refundedCents": 0
+    },
+    {
+      "seq": 7,
+      "at": 1768183200000,
+      "kind": "shortage opened",
+      "requestId": "cdbd5476a80421f982a6fbb1",
+      "orderId": null,
+      "sku": "MUG",
+      "deltaOnHand": 0,
+      "deltaReserved": 0,
+      "fundedCents": 0,
+      "heldCents": 0,
+      "paidCents": 0,
+      "refundedCents": 0,
+      "caseId": "cdbd5476a80421f982a6fbb1",
+      "counted": 1,
+      "recorded": 6,
+      "reservedAtCount": 2,
+      "expectedSeq": 5,
+      "reason": "Physical mug shortage"
+    }
+  ],
+  "reconciliation": {
+    "ok": true,
+    "fundedCents": 9300,
+    "heldCents": 9300,
+    "paidCents": 0,
+    "refundedCents": 0,
+    "issues": []
+  },
+  "journal": {
+    "version": 2,
+    "events": [
+      {
+        "type": "checkout",
+        "requestId": "e23926a4e7dc2068aee19cbf",
+        "shopper": "A",
+        "lines": [
+          {
+            "sku": "TRAY",
+            "quantity": 1,
+            "priceCents": 4500
+          },
+          {
+            "sku": "MUG",
+            "quantity": 2,
+            "priceCents": 2400
+          }
+        ],
+        "coolingHours": 1,
+        "quotedAt": 1768183200000
+      },
+      {
+        "type": "shortage",
+        "requestId": "cdbd5476a80421f982a6fbb1",
+        "sku": "MUG",
+        "counted": 1,
+        "expectedSeq": 5,
+        "reason": "Physical mug shortage"
+      },
+      {
+        "type": "advance",
+        "requestId": "7e40a3f2db69e70cd70ff8b2",
+        "hours": 1
+      }
+    ]
+  }
+}

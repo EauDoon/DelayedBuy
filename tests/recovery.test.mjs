@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-import {merchantState, merchantApply, merchantView} from '../core/merchant.mjs';
+import {merchantState, merchantApply, merchantView, partialSettlementReview} from '../core/merchant.mjs';
 import {merchantBackupByteLimit, buildMerchantAudit, readMerchantBackup, recoveryPlan} from '../core/recovery.mjs';
 
 const empty = merchantState();
@@ -180,4 +180,30 @@ test('a genuine V4 physical count can acquire a portable shortage and retain the
   const alteredLedger = structuredClone(closedAudit);
   alteredLedger.entries.at(-1).caseId = 'unknown';
   assert.throws(() => readMerchantBackup(JSON.stringify(alteredLedger)), /entries/);
+});
+
+test('an original mixed V5 receipt upgrades to a replay-checked V6 only upon shopper confirmation', () => {
+  const file = readFileSync(new URL('./fixtures/merchant-audit-v2.4-mixed-ready.json',import.meta.url),'utf8');
+  const previous = JSON.parse(file);
+  const journal = readMerchantBackup(file);
+  const view = merchantView(journal);
+  assert.deepEqual(buildMerchantAudit({...view,journal}),previous);
+  const {id,shopper} = view.orders[0];
+  const terms = partialSettlementReview(view,id,shopper);
+  const next = merchantApply(journal,{type:'settlePartial',requestId:'consent',orderId:id,actor:shopper,...terms});
+  const audit = buildMerchantAudit({...merchantView(next),journal:next});
+  assert.equal(audit.schema,'delayedbuy-merchant-audit/v6');
+  assert.deepEqual(audit.reconciliation,{ok:true,fundedCents:9300,heldCents:0,paidCents:4500,refundedCents:4800,issues:[]});
+  assert.deepEqual(readMerchantBackup(JSON.stringify(audit)),next);
+  assert.throws(() => readMerchantBackup(JSON.stringify({...audit,schema:previous.schema})),/schema/i);
+  assert.throws(() => readMerchantBackup(JSON.stringify({...previous,schema:audit.schema})),/schema/i);
+  const changed = structuredClone(audit);
+  changed.orders[0].lines.find(l=>l.sku==='MUG').fulfilledQuantity = 1;
+  assert.throws(() => readMerchantBackup(JSON.stringify(changed)),/orders/);
+  const afterReturn = merchantApply(next,{type:'return',requestId:'tray-return',orderId:id,actor:'merchant',
+    sku:'TRAY',quantity:1,expectedReturned:0,disposition:'restock',reason:'Sealed tray'});
+  const returned = buildMerchantAudit({...merchantView(afterReturn),journal:afterReturn});
+  assert.equal(returned.schema,audit.schema);
+  assert.deepEqual(returned.reconciliation,{ok:true,fundedCents:9300,heldCents:0,paidCents:0,refundedCents:9300,issues:[]});
+  assert.deepEqual(readMerchantBackup(JSON.stringify(returned)),afterReturn);
 });

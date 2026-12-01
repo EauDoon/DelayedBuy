@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.0 · 1 December 2026
+
+The owning shopper can settle a ready reservation affected by a shortage. The review shows which lines will be purchased at their original prices and which will be released for a refund. Confirmation settles the original hold atomically. The receipt retains every original line, records the fulfilled and released quantities, and limits later returns to units actually sold. A changed shortage case, an expired hold or a competing cancellation invalidates a pending confirmation.
+
+Purchasing available items creates a V6 audit. V2 through V5 histories keep their earlier formats until a new event requires an upgrade. The packaged regression restores a genuine 2.4 browser download, exercises the shopper decision, recovers the V6 record in another profile and returns the purchased tray.
+
 ## 2.4.0 · 30 November 2026
 
 A verified physical count below held units can now open a shortage case. The operator confirms the observation, and the shop pauses allocation and fulfilment only for baskets containing the affected SKU. The original reservations retain their terms. Receipts can be cancelled explicitly or expire normally. A delivery alone leaves the case open. An explicit fresh recount covering the remaining holds closes the case and records its stock adjustment. Neither case decision moves money.

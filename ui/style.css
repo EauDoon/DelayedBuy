@@ -2280,3 +2280,6 @@ dialog::backdrop {
 #sb-shortage-form p { margin-block: .65rem; }
 #sb-shortage-preview { overflow-wrap: anywhere; }
 #sb-shortage-preview:empty { display: none; }
+
+.sb-settlement, #sb-available-preview { margin-top: 1rem; overflow-wrap: anywhere; }
+.sb-settlement a, #sb-available-preview a { text-decoration: underline; }

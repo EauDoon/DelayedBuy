@@ -17,6 +17,7 @@ const FIELDS = {
   resolveShortage: ['sku', 'caseId', 'counted', 'expectedSeq', 'reason'],
   checkout: ['shopper', 'lines', 'coolingHours', 'quotedAt'],
   complete: ['orderId', 'actor'],
+  settlePartial: ['orderId', 'actor', 'lines', 'paidCents', 'refundedCents'],
   cancel: ['orderId', 'actor'],
   return: ['orderId', 'actor', 'sku', 'quantity', 'expectedReturned', 'disposition', 'reason'],
   advance: ['hours'],
@@ -80,6 +81,20 @@ function command(input) {
     check(validId(c.orderId), 'Invalid order ID.');
     check(['A', 'B', 'merchant'].includes(c.actor), 'Choose a valid acting shopper or merchant.');
   }
+  if (c.type === 'settlePartial') {
+    check(Array.isArray(c.lines) && c.lines.length >= 2 && c.lines.length <= 12,
+      'Review a mixed basket of 2 to 12 lines.');
+    c.lines = Array.from(c.lines, line => {
+      fields(line, ['sku', 'quantity', 'priceCents', 'decision', 'caseId', 'caseSeq']);
+      const {sku, quantity, priceCents, decision, caseId, caseSeq} = line;
+      check(validSku(sku) && integer(quantity, 1, 99) && validPrice(priceCents) &&
+        ['buy', 'release'].includes(decision) && (caseId === null || validId(caseId)) &&
+        Number.isSafeInteger(caseSeq) && caseSeq >= 0, 'Invalid reviewed settlement terms.');
+      return {sku, quantity, priceCents, decision, caseId, caseSeq};
+    });
+    check(integer(c.paidCents, 1, Number.MAX_SAFE_INTEGER) && integer(c.refundedCents, 1, Number.MAX_SAFE_INTEGER),
+      'Review the purchase and release amounts.');
+  }
   if (c.type === 'return') {
     check(c.actor === 'merchant', 'Only the simulated merchant may record a post-sale return.');
     check(integer(c.quantity, 1, 99), 'Return a positive whole quantity of up to 99 units.');
@@ -140,11 +155,12 @@ function post(book, kind, values) {
     fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0, ...values,
   });
   if (values.sku) book.inventorySeq.set(values.sku, book.entries.length);
+  if (kind === 'shortage opened' || kind === 'shortage resolved') book.caseSeq.set(values.sku, book.entries.length);
 }
 
 function opening() {
   const book = {now: START, catalog: new Map(), orders: new Map(), requests: new Map(),
-    entries: [], inventorySeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
+    entries: [], inventorySeq: new Map(), caseSeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
   for (const [sku, name, priceCents, count] of SEED) {
     book.catalog.set(sku, product(sku, name, priceCents, count));
     post(book, 'opening stock', {sku, deltaOnHand: count});
@@ -180,21 +196,61 @@ function checkout(book, c) {
   post(book, 'fund', {orderId: order.id, heldCents: totalCents, fundedCents: totalCents});
 }
 
-function close(book, order, status, actor, at) {
+function settlementTerms(order, now, actor, openCases, revisions) {
+  check(order && order.shopper === actor, 'Only the owning shopper may choose a partial purchase.');
+  check(order.status === 'ready' && now >= order.readyAt && now < order.expiresAt,
+    'The reservation must be ready and before its deadline.');
+  let paidCents = 0, refundedCents = 0;
+  const lines = order.lines.map(({sku, quantity, priceCents}) => {
+    const caseId = openCases.get(sku) ?? null;
+    const decision = caseId ? 'release' : 'buy';
+    const amount = quantity * priceCents;
+    if (caseId) refundedCents += amount;
+    else paidCents += amount;
+    return {sku, quantity, priceCents, decision, caseId, caseSeq: revisions.get(sku) ?? 0};
+  });
+  check(paidCents && refundedCents, 'Partial purchase requires both paused and available receipt lines.');
+  return {lines, paidCents, refundedCents};
+}
+
+export function partialSettlementReview(view, orderId, actor) {
+  const order = view.orders.find(o => o.id === orderId);
+  const openCases = new Map(view.catalog.map(p => [p.sku, p.shortageCaseId]));
+  const revisions = new Map();
+  for (const e of view.entries) {
+    if (e.kind === 'shortage opened' || e.kind === 'shortage resolved') revisions.set(e.sku, e.seq);
+  }
+  return settlementTerms(order, view.now, actor, openCases, revisions);
+}
+
+function close(book, order, status, actor, at, settlement) {
   const sale = status === 'completed';
-  for (const {sku, quantity} of order.lines) {
+  for (const [i, line] of order.lines.entries()) {
+    const {sku, quantity} = line;
+    const reviewed = settlement?.lines[i];
+    const fulfil = sale && reviewed?.decision !== 'release';
     const item = book.catalog.get(sku);
     item.reserved -= quantity;
-    if (sale) {
+    if (fulfil) {
       item.onHand -= quantity;
       item.sold += quantity;
     }
-    post(book, sale ? 'fulfil' : 'release', {at, orderId: order.id, sku, deltaReserved: -quantity,
-      deltaOnHand: sale ? -quantity : 0});
+    if (reviewed) {
+      line.fulfilledQuantity = fulfil ? quantity : 0;
+      line.releasedQuantity = fulfil ? 0 : quantity;
+      if (reviewed.caseId) line.shortageCaseId = reviewed.caseId;
+    }
+    post(book, fulfil ? 'fulfil' : 'release', {at, orderId: order.id, sku, deltaReserved: -quantity,
+      deltaOnHand: fulfil ? -quantity : 0, ...(reviewed?.caseId ? {caseId: reviewed.caseId} : {})});
   }
-  const amount = order.totalCents;
-  post(book, sale ? 'pay' : 'refund', {at, orderId: order.id, heldCents: -amount,
-    paidCents: sale ? amount : 0, refundedCents: sale ? 0 : amount});
+  const paidCents = sale ? settlement?.paidCents ?? order.totalCents : 0;
+  const refundedCents = order.totalCents - paidCents;
+  if (paidCents) post(book, 'pay', {at, orderId: order.id, heldCents: -paidCents, paidCents});
+  if (refundedCents) post(book, 'refund', {at, orderId: order.id, heldCents: -refundedCents, refundedCents});
+  if (settlement) {
+    order.settlement = {requestId: book.requestId, at, paidCents, refundedCents};
+    order.netPaidCents = paidCents;
+  }
   Object.assign(order, {status, closedBy: actor, closedAt: at});
   book.openOrders.delete(order);
 }
@@ -206,7 +262,7 @@ function returnLine(book, c) {
   check(line, 'This SKU is not on the completed receipt.');
   const previous = line.returnedQuantity ?? 0;
   check(c.expectedReturned === previous, 'The receipt changed. Review the remaining quantity again.');
-  check(c.quantity <= line.quantity - previous, 'The return exceeds the units remaining on this receipt.');
+  check(c.quantity <= (line.fulfilledQuantity ?? line.quantity) - previous, 'The return exceeds the units remaining on this receipt.');
   const item = findProduct(book, c.sku);
   const restocked = c.disposition === 'restock' ? c.quantity : 0;
   const writtenOff = c.quantity - restocked;
@@ -221,7 +277,7 @@ function returnLine(book, c) {
   item.restocked = (item.restocked ?? 0) + restocked;
   item.writtenOff = (item.writtenOff ?? 0) + writtenOff;
   order.returnedCents = (order.returnedCents ?? 0) + refundCents;
-  order.netPaidCents = order.totalCents - order.returnedCents;
+  order.netPaidCents = (order.settlement?.paidCents ?? order.totalCents) - order.returnedCents;
   const {requestId, sku, quantity, disposition, reason} = c;
   (order.returns ??= []).push({requestId, at: book.now, sku, quantity, disposition, reason, refundCents});
   post(book, 'sale return', {orderId: order.id, sku, quantity, disposition, reason,
@@ -292,6 +348,14 @@ function apply(book, c) {
     case 'return':
       returnLine(book, c);
       break;
+    case 'settlePartial': {
+      const order = book.orders.get(c.orderId);
+      const terms = settlementTerms(order, book.now, c.actor, book.openShortages, book.caseSeq);
+      check(terms.paidCents === c.paidCents && terms.refundedCents === c.refundedCents &&
+        JSON.stringify(terms.lines) === JSON.stringify(c.lines), 'Settlement terms changed. Review the basket again.');
+      close(book, order, 'completed', c.actor, book.now, terms);
+      break;
+    }
     case 'complete':
     case 'cancel': {
       const order = book.orders.get(c.orderId);
@@ -356,6 +420,7 @@ function reconcile(book) {
   const stock = new Map();
   const money = new Map();
   const returnLines = new Map();
+  const settlementMovements = new Map();
   const activeCases = new Map();
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
   for (const p of book.entries) {
@@ -383,6 +448,12 @@ function reconcile(book) {
       balance.onHand += p.deltaOnHand;
       balance.reserved += p.deltaReserved;
       if (p.kind === 'fulfil') balance.sold -= p.deltaOnHand;
+      if (p.requestId === book.orders.get(p.orderId)?.settlement?.requestId && p.orderId) {
+        const lines = settlementMovements.get(p.orderId) ?? new Map();
+        if (lines.has(p.sku)) issues.push('Duplicate settlement line for ' + p.orderId + ' / ' + p.sku);
+        lines.set(p.sku, p);
+        settlementMovements.set(p.orderId, lines);
+      }
       if (p.kind === 'sale return') {
         const lines = returnLines.get(p.orderId) ?? new Map();
         const sums = lines.get(p.sku) ?? {quantity: 0, restocked: 0, writtenOff: 0, refundedCents: 0};
@@ -410,15 +481,25 @@ function reconcile(book) {
   for (const order of book.orders.values()) {
     const active = book.openOrders.has(order);
     const sold = order.status === 'completed';
-    let returnedCents = 0;
+    let returnedCents = 0, releasedCents = 0;
     for (const line of order.lines) {
       const a = allocations.get(line.sku) ?? {reserved: 0, sold: 0, returned: 0, restocked: 0, writtenOff: 0};
+      const fulfilled = sold ? (line.fulfilledQuantity ?? line.quantity) : 0;
+      if (order.settlement) {
+        const movement = settlementMovements.get(order.id)?.get(line.sku);
+        const withheld = !!line.shortageCaseId;
+        if (fulfilled !== (withheld ? 0 : line.quantity) || line.releasedQuantity !== line.quantity - fulfilled ||
+          movement?.kind !== (withheld ? 'release' : 'fulfil') || movement?.caseId !== line.shortageCaseId ||
+          movement?.deltaOnHand !== -fulfilled || movement?.deltaReserved !== -line.quantity)
+          issues.push('Settlement mismatch for ' + order.id + ' / ' + line.sku);
+        releasedCents += line.releasedQuantity * line.priceCents;
+      }
       const returned = line.returnedQuantity ?? 0;
       const restocked = line.restockedQuantity ?? 0;
       const writtenOff = line.writtenOffQuantity ?? 0;
       const refund = returned * line.priceCents;
       const posting = returnLines.get(order.id)?.get(line.sku);
-      if (returned > line.quantity || returned !== restocked + writtenOff ||
+      if (returned > fulfilled || returned !== restocked + writtenOff ||
         returned !== (posting?.quantity ?? 0) || restocked !== (posting?.restocked ?? 0) ||
         writtenOff !== (posting?.writtenOff ?? 0) || refund !== (posting?.refundedCents ?? 0))
         issues.push('Return mismatch for ' + order.id + ' / ' + line.sku);
@@ -427,16 +508,19 @@ function reconcile(book) {
       a.restocked += restocked;
       a.writtenOff += writtenOff;
       if (active) a.reserved += line.quantity;
-      if (sold) a.sold += line.quantity;
+      a.sold += fulfilled;
       allocations.set(line.sku, a);
     }
     const actual = money.get(order.id);
     const total = order.totalCents;
+    const saleCents = sold ? total - releasedCents : 0;
+    if (order.settlement && (order.settlement.paidCents !== saleCents || order.settlement.refundedCents !== releasedCents))
+      issues.push('Settlement amount mismatch for ' + order.id);
     if (!actual || actual.fundedCents !== total || actual.heldCents !== (active ? total : 0) ||
-      actual.paidCents !== (sold ? total - returnedCents : 0) ||
-      actual.refundedCents !== (!active && !sold ? total : returnedCents) ||
+      actual.paidCents !== saleCents - returnedCents ||
+      actual.refundedCents !== (!active && !sold ? total : releasedCents + returnedCents) ||
       returnedCents !== (order.returnedCents ?? 0) ||
-      (returnedCents > 0 && order.netPaidCents !== total - returnedCents))
+      ((order.settlement || returnedCents > 0) && order.netPaidCents !== saleCents - returnedCents))
       issues.push('Money mismatch for ' + order.id);
   }
   for (const item of book.catalog.values()) {
