@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.0 · 1 December 2026
+
+A merchant can correct a posted packing slip after checking which units were sellable or damaged. The desk links the inspection reason and before-and-after counts to the original slip. Confirmation records every selected SKU together and moves only the resulting shelf difference. The shop protects reservations, refuses moved stock or competing corrections, and preserves shortfalls and closure history.
+
+The first classification correction produces a V10 audit. Histories through V9 retain their original format. The release checks start from a 2.8 short-closed packing slip and recover both the original receipt and successive corrected classifications in a fresh browser profile.
+
 ## 2.8.0 · 1 December 2026
 
 Merchants can now record expected deliveries and receive them by packing slip. A single receipt records sellable and damaged quantities for multiple SKUs. A duplicate packing slip, stale review or invalid line preserves the entire previous delivery and shelf. The shop closes a fully received order automatically. When the shipment is short, the merchant can close it explicitly and leave the missing quantities and reason on record.

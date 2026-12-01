@@ -1,4 +1,4 @@
-# DelayedBuy 2.8
+# DelayedBuy 2.9
 
 [Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to run a fictional shop in your browser. Receive stock, reserve a shopper’s basket through a cooling-off period, and match every unit and simulated SGD cent to a receipt. All prices, inventory and funds are local fixtures. Two shopper labels and one merchant share this browser’s database.
 
@@ -24,6 +24,20 @@ Open **Merchant sandbox → Receiving** to track what the shop expects and what 
 The browser acceptance starts from a genuine 2.7 exchange audit with two trays and six mugs on the books. Expect four trays and three mugs. On the first slip accept two trays and one mug and record one damaged tray. The shelf now holds four trays and seven mugs. One tray and two mugs remain outstanding. A second slip accepts one of each, and the operator closes the final missing mug short. SGD 45 paid, SGD 48 refunded and the earlier shopper receipts keep their values throughout.
 
 Run `node --test tests/inbound.test.mjs` for journal and SKU reconciliation, and `python3 tests/merchant_receiving_browser.py` for the packaged workflow. **Operations → Adjust stock** remains available for corrections and movements that have no expected delivery.
+
+### Correct a packing slip after inspection
+
+In **Merchant sandbox → Receiving**, select the delivery and its posted packing slip. **Correct a packing slip** shows the original and current accepted and damaged quantities. You can correct a slip on a partial, fully received or short-closed delivery.
+
+1. Focus the item’s **Corrected accepted** field when you start inspecting it. Enter the total units from this slip that should have been accepted for sale. Zero is valid. Leave every unaffected SKU blank. The shop assigns the remaining physical units on that row to damaged.
+2. Enter an inspection reason and choose **Review classification correction**. Check the delivery reference, slip, changes in both classifications, and the effect on on-hand and reserved stock. **Back to entry** lets you amend the inspection.
+3. **Confirm classification correction** posts the selected rows together. The history links each movement and its reason to the original slip. A second correction starts from the effective classification. If that slip or a selected SKU changed during inspection, choose **Start fresh correction** and inspect again. An unavailable unit, including one already reserved or sold, can block the entire correction.
+
+The original physical quantity and packing slip remain on record. The order keeps its expected and outstanding units, closure status, time and short-close reason. Each change moves sellable units by exactly the recorded difference. Shopper receipts, allocations and funds keep their earlier values. A paused SKU still requires a separate physical recount to resume allocation.
+
+For example, the 2.8 fixture has three trays on slip QC-10 (two accepted) and two lamps (both damaged). Inspecting this slip and recording one accepted tray and one accepted lamp moves the tray shelf from four to three and the lamp shelf from one to two. The original one-mug shortfall is still visible. Use a new packing slip for additional goods and **Operations → Adjust stock** for a later loss outside receiving.
+
+Run `node --test tests/receipt-corrections.test.mjs` and `python3 tests/merchant_receipt_correction_browser.py` to reproduce the corrections, protected stock, and recovery in a fresh profile.
 
 ### Reconcile a physical shelf count
 
@@ -101,7 +115,7 @@ For a reproducible example, the V2.1 browser fixture contains three mugs at SGD 
 
 The entire append runs in one IndexedDB transaction. If another tab changes the shop, review the file again. Storage failures roll back the append. Older files and divergent histories cannot replace local decisions. If the original database is damaged, keep it intact and use a fresh browser profile with a prior export. A missing backup cannot reconstruct data lost with the browser profile.
 
-Version 2.8 reads V2 through V9 merchant audits. Earlier histories retain their original format. Returns use V3, physical stocktakes use V4, and shortage cases use V5. A confirmed purchase of the available lines upgrades that history to `delayedbuy-merchant-audit/v6`, which requires version 2.5 or later to restore. Submitting a shopper cash-return request upgrades that history to `delayedbuy-merchant-audit/v7`, which requires version 2.6 or later to restore. Submitting a replacement request uses `delayedbuy-merchant-audit/v8`, which requires version 2.7 or later. Pending V7 requests retain their cash remedy. Opening an inbound delivery uses `delayedbuy-merchant-audit/v9` and adds the delivery history to the audit. Version 2.8 restores both open deliveries and closed packing slips alongside the original shopper receipts, stock movements and balances. Refresh tabs running an older build before continuing.
+Version 2.9 reads V2 through V10 merchant audits. Earlier histories retain their original format. Returns use V3, physical stocktakes use V4, and shortage cases use V5. A confirmed purchase of the available lines upgrades that history to `delayedbuy-merchant-audit/v6`, which requires version 2.5 or later to restore. Submitting a shopper cash-return request upgrades that history to `delayedbuy-merchant-audit/v7`, which requires version 2.6 or later to restore. Submitting a replacement request uses `delayedbuy-merchant-audit/v8`, which requires version 2.7 or later. Pending V7 requests retain their cash remedy. Opening an inbound delivery uses `delayedbuy-merchant-audit/v9` and adds the delivery history to the audit. Version 2.8 and later restore open deliveries and closed packing slips alongside shopper receipts, stock movements and balances. The first packing-slip correction uses `delayedbuy-merchant-audit/v10`. Version 2.9 restores the original slip, every correction, and the resulting effective counts. Refresh tabs running an older build before continuing.
 
 Files stay on-device. Validation establishes internal consistency. A person can create a different, internally consistent fictional shop, so use a file you recognise. The input limit is 32 MiB. Recovery retains the existing 1,000-command capacity and clock rules. A full journal can be restored for inspection. The original V1 checkout and reservation records use their own stores.
 

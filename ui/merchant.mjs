@@ -1,4 +1,4 @@
-import { merchantApply, merchantView, stocktakeReview, partialSettlementReview, returnableQuantity } from '../core/merchant.mjs';
+import { merchantApply, merchantView, stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines } from '../core/merchant.mjs';
 import { buildMerchantAudit, readMerchantBackup, recoveryPlan, merchantBackupByteLimit } from '../core/recovery.mjs';
 import { readMerchant, changeMerchant, restoreMerchant, subscribeMerchant } from './merchant-store.mjs';
 
@@ -411,7 +411,7 @@ function deliveryHistory(deliveries, selected) {
     recent.map(d => '<article class="sb-receipt"><h3>' + esc(d.reference) + ' · ' + esc(d.status) +
       '</h3><p>Opened ' + stamp(d.openedAt) + (d.closedAt == null ? '' : ' · Closed ' + stamp(d.closedAt)) +
       '</p>' + (d.closeReason ? '<p>Closed short · ' + esc(d.closeReason) + '</p>' : '') + deliveryLines(d.lines) +
-      (d.receipts.length ? table(['Packing slip', 'Received', 'SKU', 'Accepted', 'Damaged'], d.receipts.flatMap(r =>
+      (d.receipts.length ? table(['Original packing slip', 'Received', 'SKU', 'Originally accepted', 'Originally damaged'], d.receipts.flatMap(r =>
         r.lines.map(l => [esc(r.slip), stamp(r.at), esc(l.sku), l.accepted, l.damaged]))) : '<p>No packing slips recorded.</p>') + '</article>').join('') :
     '<p>No deliveries recorded.</p>') + '</section>';
 }
@@ -442,7 +442,50 @@ function inboundCount(kind, sku, values, stale = false) {
     '" aria-label="' + kind + ' units for ' + esc(sku) + '" type="number" min="' + (kind === 'expected' ? 1 : 0) +
     '" max="1000" step="1" value="' + esc(values.get(sku) ?? '') + '"' + (stale ? ' readonly' : '') + '>';
 }
-function receiving(view, draft) {
+function correctionHistory(delivery) {
+  const rows = (delivery.corrections ?? []).flatMap(c => c.lines.map(l => [
+    stamp(c.at), esc(c.slip), esc(l.sku), l.beforeAccepted + ' → ' + l.accepted,
+    l.beforeDamaged + ' → ' + l.damaged, (l.deltaOnHand > 0 ? '+' : '') + l.deltaOnHand, esc(c.reason)
+  ]));
+  return '<div id="sb-correction-history"><h3>Classification history</h3>' +
+    (rows.length ? table(['Recorded', 'Original slip', 'SKU', 'Accepted before → after', 'Damaged before → after', 'Shelf change', 'Reason'], rows) :
+      '<p>No classification corrections recorded for this delivery.</p>') + '</div>';
+}
+function correctionDesk(view, delivery, draft) {
+  if (!delivery?.receipts.length) return '';
+  const receipt = delivery.receipts.find(r => r.requestId === draft.receiptId);
+  if (!receipt) return '';
+  const lines = deliveryReceiptLines(delivery, receipt.requestId);
+  const fields = lines.map(l => {
+    const total = l.originalAccepted + l.originalDamaged;
+    const input = '<input type="number" min="0" max="' + total + '" step="1" id="sb-corrected-' + esc(l.sku) +
+      '" data-correction-sku="' + esc(l.sku) + '" aria-label="Corrected accepted units for ' + esc(l.sku) + '" value="' +
+      esc(draft.values.get(l.sku) ?? '') + '"' + (draft.stale ? ' readonly' : '') + '>';
+    return [esc(l.sku), total, l.originalAccepted + ' / ' + l.originalDamaged, l.accepted + ' / '+ l.damaged, input];
+  });
+  let preview = '';
+  if (draft.review) {
+    const rows = draft.review.rows.map(l => {
+      const item = view.catalog.find(p => p.sku === l.sku);
+      return [esc(l.sku), l.beforeAccepted + ' → ' + l.accepted, l.beforeDamaged + ' → ' + l.damaged,
+        (l.deltaOnHand > 0 ? '+' : '') + l.deltaOnHand, item.onHand + ' → ' + (item.onHand + l.deltaOnHand), item.reserved];
+    });
+    preview = '<div class="sb-quote"><h3>Review classification correction</h3><p>' + esc(delivery.reference) + ' · Packing slip ' +
+      esc(receipt.slip) + '</p>' + table(['SKU','Accepted','Damaged','Shelf change','On hand','Reserved'],rows) +
+      '<p>Reason · ' + esc(draft.review.cmd.reason) + '</p><div class="sb-buttons">' +
+      action('Confirm classification correction','id="sb-correction-confirm" data-sb="confirm-correction"',true) +
+      action('Back to entry','id="sb-correction-back" data-sb="back-correction"') + '</div></div>';
+  }
+  return '<section class="panel" id="sb-correction"><h2>Correct a packing slip</h2><p>Use the inspection result for units on the original slip. ' +
+    'Enter the corrected sellable count for each affected item. The remaining units on that slip count as damaged. Leave other SKUs blank.</p>' +
+    '<label>Posted packing slip <select id="sb-correction-slip">' + options(delivery.receipts.map(r => [r.requestId, r.slip]),receipt.requestId) +
+    '</select></label><form id="sb-correction-form">' + table(['SKU','Units received','Original accepted / damaged','Current accepted / damaged','Corrected accepted'],fields) +
+    '<label>Inspection reason <input id="sb-correction-reason" required maxlength="80" value="' + esc(draft.reason) + '"' + (draft.stale ? ' readonly' : '') + '></label>' +
+    (draft.stale ? '<p>The slip or shelf changed. Inspect the affected units again before entering a fresh correction.</p>' +
+      action('Start fresh correction','id="sb-correction-restart" data-sb="restart-correction"') : submit('Review classification correction')) +
+    '</form><div id="sb-correction-preview" tabindex="-1">' + preview + '</div>' + correctionHistory(delivery) + '</section>';
+}
+function receiving(view, draft, correction) {
   const deliveries = view.deliveries ?? [];
   const selected = deliveries.find(d => d.id === draft.id);
   const open = selected?.status === 'open';
@@ -464,7 +507,7 @@ function receiving(view, draft) {
     esc(draft.reference) + '"></label>' + table(['Catalog item', 'Expected units'], view.catalog.map(p =>
       [esc(p.sku) + '<small>' + esc(p.name) + '</small>', inboundCount('expected', p.sku, draft.expected)])) +
     submit('Review expected delivery') + '</form></section>' + selectedPanel +
-    '<div id="sb-inbound-preview" tabindex="-1">' + deliveryPreview(draft.review) + '</div>' + deliveryHistory(deliveries, selected);
+    '<div id="sb-inbound-preview" tabindex="-1">' + deliveryPreview(draft.review) + '</div>' + correctionDesk(view, selected, correction) + deliveryHistory(deliveries, selected);
 }
 function settlementHistory(view) {
   const orders = view.orders.filter(o => o.settlement).sort((a,b) => b.settlement.at - a.settlement.at);
@@ -567,6 +610,46 @@ export function mountMerchant(main) {
   let requestDraft;
   const decisionDraft = {};
   const inbound = { reference: '', expected: new Map(), review: null };
+  const correction = {};
+  function resetCorrection(delivery, receiptId = delivery?.receipts.at(-1)?.requestId) {
+    Object.assign(correction, {deliveryId: delivery?.id, receiptId, values: new Map(), observed: new Map(), reason: '', stale: false,
+      revision: (delivery?.corrections ?? []).filter(c => c.receiptId === receiptId).length, review: null});
+  }
+  resetCorrection();
+  function syncCorrection() {
+    const current = view.deliveries?.find(d => d.id === inbound.id);
+    if (correction.deliveryId !== current?.id || (!correction.receiptId && current?.receipts.length)) {
+      resetCorrection(current);
+      return;
+    }
+    const revision = (current?.corrections ?? []).filter(c => c.receiptId === correction.receiptId).length;
+    const revisions = stockRevisions(view);
+    const changed = revision !== correction.revision || [...correction.observed].some(([sku, seq]) => revisions.get(sku) !== seq);
+    if (!changed) return;
+    if (correction.observed.size || correction.reason || correction.review) {
+      correction.stale = true;
+      correction.review = null;
+      showMessage('The slip or stock changed. Start a fresh correction.');
+    } else resetCorrection(current, correction.receiptId);
+  }
+  function clearCorrectionPreview() {
+    correction.review = null;
+    by('sb-correction-preview')?.replaceChildren();
+  }
+  function reviewCorrection() {
+    invalidateInboundPreview();
+    const delivery = view.deliveries?.find(d => d.id === correction.deliveryId);
+    if (correction.stale || !delivery) throw new Error('Start a fresh packing-slip correction.');
+    const lines = [...correction.values].filter(([, value]) => value !== '').map(([sku, value]) =>
+      ({sku, accepted: Number(value), expectedSeq: correction.observed.get(sku)}));
+    const cmd = {type: 'correctDeliveryReceipt', requestId: newRequestId(), actor: 'merchant', deliveryId: delivery.id,
+      receiptId: correction.receiptId, expectedRevision: correction.revision, lines, reason: correction.reason.trim()};
+    const projected = merchantView(merchantApply(view.journal, cmd)).deliveries.find(d => d.id === delivery.id);
+    correction.review = {cmd, rows: projected.corrections.at(-1).lines};
+    draw();
+    by('sb-correction-preview').focus();
+    showMessage('Review the inspected classifications and shelf movements before confirming.');
+  }
   function resetInbound(delivery) {
     Object.assign(inbound, { id: delivery?.id, revision: delivery?.revision, editing: false, stale: false,
       slip: '', accepted: new Map(), damaged: new Map(), reason: '' });
@@ -676,7 +759,10 @@ export function mountMerchant(main) {
   function draw(preserveFields = false) {
     if (!active || !view) return;
     syncRequests();
-    if (desk === 'Receiving') syncInbound();
+    if (desk === 'Receiving') {
+      syncInbound();
+      syncCorrection();
+    }
     const focus = document.activeElement;
     const focusedId = content.contains(focus) ? focus.id : '';
     const saved = preserveFields && desk === 'Operations' ?
@@ -712,7 +798,7 @@ export function mountMerchant(main) {
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
     content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote, available, requestDraft) :
       desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage, decisionDraft) :
-      desk === 'Receiving' ? receiving(view, inbound) : journal(view, recovery, linkedCase, linkedExchange);
+      desk === 'Receiving' ? receiving(view, inbound, correction) : journal(view, recovery, linkedCase, linkedExchange);
     if (focusLinkedHistory && desk === 'Journal') {
       focusLinkedHistory = false;
       by(linkedExchange ? 'sb-exchange-history' : 'sb-shortage-history').focus();
@@ -861,6 +947,7 @@ export function mountMerchant(main) {
     }
   }
   function reviewInbound(form) {
+    clearCorrectionPreview();
     invalidateInboundPreview();
     const common = { actor: 'merchant', requestId: newRequestId() };
     let command;
@@ -1015,12 +1102,26 @@ export function mountMerchant(main) {
     showMessage('');
   }
   shell.addEventListener('focusin', event => {
+    const sku = event.target.dataset.correctionSku;
+    for (const observed of correction.observed.keys()) {
+      if (observed !== sku && !correction.values.get(observed)) correction.observed.delete(observed);
+    }
+    if (sku && !correction.observed.has(sku)) correction.observed.set(sku, stockRevisions(view).get(sku));
     if (event.target.closest('#sb-slip-form,#sb-close-delivery-form')) inbound.editing = true;
     if (event.target.id === 'sb-shortage-count' && shortage.expectedSeq == null)
       shortage.expectedSeq = Number(event.target.dataset.seq);
     if (event.target.hasAttribute('data-count-sku')) observeCount(event.target);
   });
   shell.addEventListener('input', event => {
+    if (event.target.closest('#sb-correction-form')) {
+      clearCorrectionPreview();
+      const sku = event.target.dataset.correctionSku;
+      if (sku) {
+        if (!correction.observed.has(sku)) correction.observed.set(sku, stockRevisions(view).get(sku));
+        correction.values.set(sku, event.target.value);
+      } else if (event.target.id === 'sb-correction-reason') correction.reason = event.target.value;
+      return;
+    }
     if (event.target.closest('#sb-expected-form,#sb-slip-form,#sb-close-delivery-form')) {
       invalidateInboundPreview();
       const field = event.target;
@@ -1064,7 +1165,12 @@ export function mountMerchant(main) {
   });
   shell.addEventListener('change', event => {
     const { id, value } = event.target;
-    if (id === 'sb-inbound-select') {
+    if (id === 'sb-correction-slip') {
+      if (correction.receiptId !== value) {
+        resetCorrection(view.deliveries.find(d => d.id === inbound.id), value);
+        draw();
+      }
+    } else if (id === 'sb-inbound-select') {
       if (inbound.id !== value) {
         invalidateInboundPreview();
         resetInbound(view.deliveries?.find(d => d.id === value));
@@ -1122,6 +1228,7 @@ export function mountMerchant(main) {
     const button = event.target.closest('button');
     if (!button || button.disabled || busy || !view) return;
     if (button.dataset.desk) {
+      resetCorrection(view.deliveries?.find(d => d.id === inbound.id), correction.receiptId);
       invalidateInboundPreview();
       if (desk === 'Receiving' && button.dataset.desk !== desk) resetInbound(view.deliveries?.find(d => d.id === inbound.id));
       requestDraft = undefined;
@@ -1139,7 +1246,19 @@ export function mountMerchant(main) {
       return;
     }
     const kind = button.dataset.sb;
-    if (kind === 'inbound-restart' && desk === 'Receiving') {
+    if (kind === 'restart-correction' && desk === 'Receiving') {
+      resetCorrection(view.deliveries.find(d => d.id === inbound.id), correction.receiptId);
+      draw();
+      by('sb-correction-form')?.querySelector('input')?.focus();
+    } else if (kind === 'back-correction') {
+      clearCorrectionPreview();
+      by('sb-correction-reason')?.focus();
+    } else if (kind === 'confirm-correction' && desk === 'Receiving' && correction.review) {
+      const {cmd} = correction.review;
+      clearCorrectionPreview();
+      writeChange(() => changeMerchant(cmd), 'Packing-slip classification corrected.', () =>
+        resetCorrection(view.deliveries.find(d => d.id === cmd.deliveryId), cmd.receiptId));
+    } else if (kind === 'inbound-restart' && desk === 'Receiving') {
       invalidateInboundPreview();
       resetInbound(view.deliveries?.find(d => d.id === inbound.id));
       draw();
@@ -1284,6 +1403,7 @@ export function mountMerchant(main) {
     const req = { requestId: newRequestId() };
     try {
       switch (event.target.id) {
+        case 'sb-correction-form': reviewCorrection(); break;
         case 'sb-expected-form':
         case 'sb-slip-form':
         case 'sb-close-delivery-form': reviewInbound(event.target.id); break;

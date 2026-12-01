@@ -14,10 +14,12 @@ const PARTIAL_SETTLEMENT_SCHEMA = 'delayedbuy-merchant-audit/v6';
 const RETURN_REQUEST_SCHEMA = 'delayedbuy-merchant-audit/v7';
 const EXCHANGE_SCHEMA = 'delayedbuy-merchant-audit/v8';
 const RECEIVING_SCHEMA = 'delayedbuy-merchant-audit/v9';
+const CORRECTION_SCHEMA = 'delayedbuy-merchant-audit/v10';
 
 // A return adds quantity, disposition and net-refund projections that V2
 // readers cannot validate. Keep the V2 wire format for older event histories.
 function auditSchema(journal) {
+  if (journal.events.some(event => event.type === 'correctDeliveryReceipt')) return CORRECTION_SCHEMA;
   if (journal.events.some(event => event.type === 'openDelivery')) return RECEIVING_SCHEMA;
   if (journal.events.some(event => event.type === 'requestExchange')) return EXCHANGE_SCHEMA;
   if (journal.events.some(event => event.type === 'requestReturn')) return RETURN_REQUEST_SCHEMA;
@@ -99,11 +101,11 @@ export function readMerchantBackup(rawText) {
     throw new Error('Choose an audit JSON file of at most 32 MiB.');
   inspectStructure(rawText);
   const packet = JSON.parse(rawText);
-  const projections = packet?.schema === RECEIVING_SCHEMA ? RECEIVING_PROJECTIONS : PROJECTIONS;
+  const projections = [RECEIVING_SCHEMA, CORRECTION_SCHEMA].includes(packet?.schema) ? RECEIVING_PROJECTIONS : PROJECTIONS;
   const headerFields = ['schema', 'currency', 'moneyUnit', ...projections, 'journal'];
   if (!packet || typeof packet !== 'object' || Array.isArray(packet) ||
     Object.keys(packet).length !== headerFields.length || !headerFields.every(k => Object.hasOwn(packet, k)) ||
-    ![LEGACY_SCHEMA, RETURNS_SCHEMA, STOCKTAKE_SCHEMA, SHORTAGE_SCHEMA, PARTIAL_SETTLEMENT_SCHEMA, RETURN_REQUEST_SCHEMA, EXCHANGE_SCHEMA, RECEIVING_SCHEMA].includes(packet.schema) || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
+    ![LEGACY_SCHEMA, RETURNS_SCHEMA, STOCKTAKE_SCHEMA, SHORTAGE_SCHEMA, PARTIAL_SETTLEMENT_SCHEMA, RETURN_REQUEST_SCHEMA, EXCHANGE_SCHEMA, RECEIVING_SCHEMA, CORRECTION_SCHEMA].includes(packet.schema) || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
     throw new Error('Expected a complete DelayedBuy merchant audit in SGD cents.');
   const expected = merchantView(packet.journal);
   if (packet.schema !== auditSchema(packet.journal)) throw new Error('Audit schema does not match its command history.');
