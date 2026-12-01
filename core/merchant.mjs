@@ -20,6 +20,8 @@ const FIELDS = {
   settlePartial: ['orderId', 'actor', 'lines', 'paidCents', 'refundedCents'],
   cancel: ['orderId', 'actor'],
   return: ['orderId', 'actor', 'sku', 'quantity', 'expectedReturned', 'disposition', 'reason'],
+  requestReturn: ['orderId', 'actor', 'sku', 'quantity', 'expectedAvailable', 'reason'],
+  decideReturn: ['actor', 'claimId', 'decision', 'disposition', 'reason'],
   advance: ['hours'],
 };
 
@@ -102,6 +104,19 @@ function command(input) {
     check(['restock', 'write-off'].includes(c.disposition), 'Choose restock or write-off.');
     check(label(c.reason), 'Give a return reason of 1 to 80 characters.');
   }
+  if (c.type === 'requestReturn') {
+    check(integer(c.quantity, 1, 99), 'Request a positive whole quantity of up to 99 units.');
+    check(integer(c.expectedAvailable, 0, 99), 'Invalid reviewed returnable quantity.');
+    check(label(c.reason), 'Give a return request reason of 1 to 80 characters.');
+  }
+  if (c.type === 'decideReturn') {
+    check(c.actor === 'merchant', 'Only the merchant may decide a return request.');
+    check(validId(c.claimId), 'Invalid return request ID.');
+    check(['accept', 'reject'].includes(c.decision), 'Choose accept or reject.');
+    check(c.decision === 'accept' ? ['restock', 'write-off'].includes(c.disposition) : c.disposition === null,
+      'Select a stock disposition only for an accepted return.');
+    check(label(c.reason), 'Give a decision reason of 1 to 80 characters.');
+  }
   if (c.type === 'advance') check([1, 24, 48].includes(c.hours), 'Advance the simulation by 1, 24 or 48 hours.');
   return c;
 }
@@ -160,7 +175,7 @@ function post(book, kind, values) {
 
 function opening() {
   const book = {now: START, catalog: new Map(), orders: new Map(), requests: new Map(),
-    entries: [], inventorySeq: new Map(), caseSeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
+    pendingClaims: new Map(), entries: [], inventorySeq: new Map(), caseSeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
   for (const [sku, name, priceCents, count] of SEED) {
     book.catalog.set(sku, product(sku, name, priceCents, count));
     post(book, 'opening stock', {sku, deltaOnHand: count});
@@ -255,14 +270,23 @@ function close(book, order, status, actor, at, settlement) {
   book.openOrders.delete(order);
 }
 
-function returnLine(book, c) {
-  const order = book.orders.get(c.orderId);
+export function returnableQuantity(line) {
+  return (line.fulfilledQuantity ?? line.quantity) - (line.returnedQuantity ?? 0) - (line.pendingReturnQuantity ?? 0);
+}
+
+function purchasedLine(order, sku) {
   check(order?.status === 'completed', 'Only a completed sale can be returned.');
-  const line = order.lines.find(row => row.sku === c.sku);
+  const line = order.lines.find(row => row.sku === sku);
   check(line, 'This SKU is not on the completed receipt.');
+  return line;
+}
+
+function returnLine(book, c, claimId) {
+  const order = book.orders.get(c.orderId);
+  const line = purchasedLine(order, c.sku);
   const previous = line.returnedQuantity ?? 0;
   check(c.expectedReturned === previous, 'The receipt changed. Review the remaining quantity again.');
-  check(c.quantity <= (line.fulfilledQuantity ?? line.quantity) - previous, 'The return exceeds the units remaining on this receipt.');
+  check(c.quantity <= returnableQuantity(line), 'The return exceeds the unclaimed units remaining on this receipt.');
   const item = findProduct(book, c.sku);
   const restocked = c.disposition === 'restock' ? c.quantity : 0;
   const writtenOff = c.quantity - restocked;
@@ -279,9 +303,42 @@ function returnLine(book, c) {
   order.returnedCents = (order.returnedCents ?? 0) + refundCents;
   order.netPaidCents = (order.settlement?.paidCents ?? order.totalCents) - order.returnedCents;
   const {requestId, sku, quantity, disposition, reason} = c;
-  (order.returns ??= []).push({requestId, at: book.now, sku, quantity, disposition, reason, refundCents});
+  const link = claimId ? {claimId} : {};
+  (order.returns ??= []).push({requestId, at: book.now, sku, quantity, disposition, reason, refundCents, ...link});
   post(book, 'sale return', {orderId: order.id, sku, quantity, disposition, reason,
-    deltaOnHand: restocked, paidCents: -refundCents, refundedCents: refundCents});
+    deltaOnHand: restocked, paidCents: -refundCents, refundedCents: refundCents, ...link});
+}
+
+function requestReturn(book, c) {
+  const order = book.orders.get(c.orderId);
+  check(order && c.actor === order.shopper, 'Only the owning shopper may request a return.');
+  const line = purchasedLine(order, c.sku);
+  const available = returnableQuantity(line);
+  check(c.expectedAvailable === available, 'Returnable quantity changed. Review the receipt again.');
+  check(c.quantity <= available, 'The request exceeds the unclaimed fulfilled quantity.');
+  line.pendingReturnQuantity = (line.pendingReturnQuantity ?? 0) + c.quantity;
+  const claim = {id: c.requestId, orderId: order.id, shopper: c.actor, sku: c.sku, quantity: c.quantity,
+    priceCents: line.priceCents, reason: c.reason, requestedAt: book.now, status: 'pending',
+    decisionId: null, decidedAt: null, decisionReason: null, disposition: null, refundCents: 0};
+  (order.returnRequests ??= []).push(claim);
+  book.pendingClaims.set(claim.id, claim);
+}
+
+function decideReturn(book, c) {
+  const claim = book.pendingClaims.get(c.claimId);
+  check(claim, 'The return request is missing or already decided.');
+  const {orderId, sku, quantity} = claim;
+  const line = purchasedLine(book.orders.get(orderId), sku);
+  // Release this claim only. Other pending claims retain their entitlement.
+  line.pendingReturnQuantity -= quantity;
+  const accepted = c.decision === 'accept';
+  if (accepted) {
+    returnLine(book, {orderId, sku, quantity, requestId: c.requestId, expectedReturned: line.returnedQuantity ?? 0,
+      disposition: c.disposition, reason: c.reason}, claim.id);
+  }
+  Object.assign(claim, {status: accepted ? 'accepted' : 'rejected', decisionId: c.requestId, decidedAt: book.now,
+    decisionReason: c.reason, disposition: c.disposition, refundCents: accepted ? quantity * line.priceCents : 0});
+  book.pendingClaims.delete(claim.id);
 }
 
 function shortageCase(book, c) {
@@ -345,6 +402,12 @@ function apply(book, c) {
     case 'checkout':
       checkout(book, c);
       break;
+    case 'requestReturn':
+      requestReturn(book, c);
+      break;
+    case 'decideReturn':
+      decideReturn(book, c);
+      break;
     case 'return':
       returnLine(book, c);
       break;
@@ -379,9 +442,9 @@ function apply(book, c) {
     }
   }
   book.requests.set(c.requestId, JSON.stringify(c));
-  // Reserve one command to close each order and each case. At the boundary an
-  // operator can release orders, then resolve shortages using fresh counts.
-  check(book.requests.size + book.openOrders.size + book.openShortages.size <= LIMIT,
+  // Every outstanding reservation, shortage and return request must have room
+  // for its final decision, even if the rest of the journal is full.
+  check(book.requests.size + book.openOrders.size + book.openShortages.size + book.pendingClaims.size <= LIMIT,
     'Merchant journal capacity reached. Export the journal.');
 }
 
@@ -413,6 +476,43 @@ export function merchantApply(state, input) {
   return {version: 2, events: [...state.events, c]};
 }
 
+// Reconcile each decision against its original line, the refund posting and
+// the receipt entry. Pending quantities are reserved for the submitting shopper.
+function reconcileClaims(book, order, claimPostings, issues) {
+  const pendingUnits = new Map();
+  if (!order.returnRequests) return pendingUnits;
+  const receipts = new Map();
+  for (const receipt of order.returns ?? []) {
+    if (!receipt.claimId) continue;
+    if (receipts.has(receipt.claimId)) issues.push('Duplicate return receipt for ' + receipt.claimId);
+    receipts.set(receipt.claimId, receipt);
+  }
+  for (const claim of order.returnRequests) {
+    const line = order.lines.find(l => l.sku === claim.sku);
+    const pending = claim.status === 'pending';
+    const accepted = claim.status === 'accepted';
+    const amount = accepted && line ? claim.quantity * line.priceCents : 0;
+    const posting = claimPostings.get(claim.id);
+    const receipt = receipts.get(claim.id);
+    if (order.status !== 'completed' || !line || claim.shopper !== order.shopper || claim.orderId !== order.id ||
+      line.priceCents !== claim.priceCents || claim.refundCents !== amount || pending !== book.pendingClaims.has(claim.id))
+      issues.push('Return request mismatch for ' + claim.id);
+    if (pending) pendingUnits.set(claim.sku, (pendingUnits.get(claim.sku) ?? 0) + claim.quantity);
+    if (accepted) {
+      if (!posting || !receipt || posting.orderId !== order.id || posting.paidCents !== -amount ||
+        posting.refundedCents !== amount || receipt.refundCents !== amount ||
+        [posting, receipt].some(row => row.requestId !== claim.decisionId || row.sku !== claim.sku ||
+          row.quantity !== claim.quantity || row.disposition !== claim.disposition || row.reason !== claim.decisionReason ||
+          row.at !== claim.decidedAt))
+        issues.push('Accepted request refund mismatch for ' + claim.id);
+    } else if (posting || receipt) issues.push('Unexpected refund for return request ' + claim.id);
+    claimPostings.delete(claim.id);
+    receipts.delete(claim.id);
+  }
+  if (receipts.size) issues.push('Unmatched return receipt for ' + order.id);
+  return pendingUnits;
+}
+
 // Compare postings with receipts and physical counts per SKU and per order.
 // A globally balanced transfer must not hide a misallocated receipt or unit.
 function reconcile(book) {
@@ -420,6 +520,7 @@ function reconcile(book) {
   const stock = new Map();
   const money = new Map();
   const returnLines = new Map();
+  const claimPostings = new Map();
   const settlementMovements = new Map();
   const activeCases = new Map();
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
@@ -455,6 +556,10 @@ function reconcile(book) {
         settlementMovements.set(p.orderId, lines);
       }
       if (p.kind === 'sale return') {
+        if (p.claimId) {
+          if (claimPostings.has(p.claimId)) issues.push('Duplicate refund for return request ' + p.claimId);
+          claimPostings.set(p.claimId, p);
+        }
         const lines = returnLines.get(p.orderId) ?? new Map();
         const sums = lines.get(p.sku) ?? {quantity: 0, restocked: 0, writtenOff: 0, refundedCents: 0};
         sums.quantity += p.quantity;
@@ -481,6 +586,7 @@ function reconcile(book) {
   for (const order of book.orders.values()) {
     const active = book.openOrders.has(order);
     const sold = order.status === 'completed';
+    const pendingUnits = reconcileClaims(book, order, claimPostings, issues);
     let returnedCents = 0, releasedCents = 0;
     for (const line of order.lines) {
       const a = allocations.get(line.sku) ?? {reserved: 0, sold: 0, returned: 0, restocked: 0, writtenOff: 0};
@@ -499,6 +605,9 @@ function reconcile(book) {
       const writtenOff = line.writtenOffQuantity ?? 0;
       const refund = returned * line.priceCents;
       const posting = returnLines.get(order.id)?.get(line.sku);
+      const pending = line.pendingReturnQuantity ?? 0;
+      if (pending !== (pendingUnits.get(line.sku) ?? 0) || pending + returned > fulfilled)
+        issues.push('Return entitlement mismatch for ' + order.id + ' / ' + line.sku);
       if (returned > fulfilled || returned !== restocked + writtenOff ||
         returned !== (posting?.quantity ?? 0) || restocked !== (posting?.restocked ?? 0) ||
         writtenOff !== (posting?.writtenOff ?? 0) || refund !== (posting?.refundedCents ?? 0))
@@ -523,6 +632,7 @@ function reconcile(book) {
       ((order.settlement || returnedCents > 0) && order.netPaidCents !== saleCents - returnedCents))
       issues.push('Money mismatch for ' + order.id);
   }
+  if (claimPostings.size) issues.push('Refund postings lack a matching return request.');
   for (const item of book.catalog.values()) {
     const movements = stock.get(item.sku);
     const a = allocations.get(item.sku);

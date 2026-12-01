@@ -1,4 +1,4 @@
-# DelayedBuy 2.5
+# DelayedBuy 2.6
 
 [Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to run a fictional shop in your browser. Receive stock, reserve a shopper’s basket through a cooling-off period, and match every unit and simulated SGD cent to a receipt. All prices, inventory and funds are local fixtures. Two shopper labels and one merchant share this browser’s database.
 
@@ -48,6 +48,16 @@ If a shortage affects part of a ready basket, open **Shop** as the shopper who r
 
 The release check restores an actual 2.4 download with two held mugs at SGD 24 and a tray at SGD 45. After the mug shortage and a catalog price change, the shopper buys the tray at the original SGD 45 and releases both mugs for SGD 48. This settles the SGD 93 hold. Returning the tray later refunds the remaining SGD 45. Run `node --test tests/partial-settlement.test.mjs` and `python3 tests/merchant_partial_browser.py` to reproduce the decision, cross-tab conflicts and fresh-profile recovery.
 
+### Ask the merchant to take back a purchased item
+
+In **Shop**, select the shopper who owns the completed receipt. Choose **Request a return**, select the item and quantity, and enter the reason. **Review return request** shows the locked unit price and potential refund. **Submit return request** sends it to the simulated merchant in this browser. The receipt records its status. A pending request reserves that quantity for review. The stock book and money balances change only when the merchant accepts the return.
+
+In **Operations**, select the pending request and inspect its original terms and shopper reason. To accept, choose the disposition for the received goods, enter a decision reason, then **Review decision → Confirm decision**. A restock adds the received units to on-hand stock. A write-off records damaged or unsellable units. Both refund exactly the requested quantity at the receipt price. To reject, enter the reason and confirm the rejection. The shopper can read that reason and request the quantity again. Each decision covers the entire request.
+
+Only fulfilled units qualify. Items released during a shortage settlement never enter the return queue. A merchant can still record a direct sale return for units outside pending requests. The journal reserves space to resolve each pending request.
+
+The browser test starts with an actual 2.5 receipt for two released mugs and one purchased tray. Of the original SGD 93 hold, SGD 48 was already refunded and SGD 45 was paid. Asking to return the tray and rejecting the first request keep those balances. Receiving the tray on a subsequent accepted request refunds its original SGD 45, even after a price increase. Run `node --test tests/return-requests.test.mjs` and `python3 tests/merchant_return_requests_browser.py` to exercise this workflow, competing decisions and recovery in a fresh browser profile.
+
 ### Return part of a completed sale
 
 Open **Merchant sandbox → Operations → Sale returns**. Select the completed receipt and purchased item, enter the returned quantity and a reason, then choose **Restock for sale** or **Write off as unsellable**. **Review return** displays the simulated refund at the unit price saved on that receipt. **Confirm return** appends the decision, updates inventory and reports the refund on the shopper’s receipt.
@@ -68,7 +78,7 @@ For a reproducible example, the V2.1 browser fixture contains three mugs at SGD 
 
 The entire append runs in one IndexedDB transaction. If another tab changes the shop, review the file again. Storage failures roll back the append. Older files and divergent histories cannot replace local decisions. If the original database is damaged, keep it intact and use a fresh browser profile with a prior export. A missing backup cannot reconstruct data lost with the browser profile.
 
-Version 2.5 reads V2 through V6 merchant audits. Earlier histories retain their original format. Returns use V3, physical stocktakes use V4, and shortage cases use V5. A confirmed purchase of the available lines upgrades that history to `delayedbuy-merchant-audit/v6`, which requires version 2.5 or later to restore. The original receipt, settlement, remaining return eligibility and open shortage travel with the journal. Refresh tabs running an older build before continuing.
+Version 2.6 reads V2 through V7 merchant audits. Earlier histories retain their original format. Returns use V3, physical stocktakes use V4, and shortage cases use V5. A confirmed purchase of the available lines upgrades that history to `delayedbuy-merchant-audit/v6`, which requires version 2.5 or later to restore. Submitting a shopper return request upgrades that history to `delayedbuy-merchant-audit/v7`, which requires version 2.6 or later to restore. The original receipt, settlement, remaining entitlement, requests and decisions travel with the journal. Refresh tabs running an older build before continuing.
 
 Files stay on-device. Validation establishes internal consistency. A person can create a different, internally consistent fictional shop, so use a file you recognise. The input limit is 32 MiB. Recovery retains the existing 1,000-command capacity and clock rules. A full journal can be restored for inspection. The original V1 checkout and reservation records use their own stores.
 
@@ -97,7 +107,7 @@ Previously, a one-unit reservation and a separate funded checkout demonstrated d
 
 ### Migration and operating limits
 
-V2 uses a separate IndexedDB database, `delayedbuy.merchant.v2`. Refresh once if your browser still shows the V1 navigation. The original customer, merchant, reservation, capacity and report routes still read their own data. Existing v1.1 and v1.2 saves keep their original terms. A new V2 shop starts from the three fictional SKUs. Unsubmitted baskets are transient. The persisted journal supports 100 catalog items, 12 distinct lines per basket and 1,000 accepted commands. It reserves a decision slot for each open order and each shortage case so operators can release orders and close cases even near the limit. At that boundary, other activity can be blocked until an order or case closes. At capacity, export the full journal for your records. A separate browser profile provides a fresh shop. Clearing site data also clears other demos on that origin.
+V2 uses a separate IndexedDB database, `delayedbuy.merchant.v2`. Refresh once if your browser still shows the V1 navigation. The original customer, merchant, reservation, capacity and report routes still read their own data. Existing v1.1 and v1.2 saves keep their original terms. A new V2 shop starts from the three fictional SKUs. Unsubmitted baskets are transient. The persisted journal supports 100 catalog items, 12 distinct lines per basket and 1,000 accepted commands. It reserves a decision slot for each open order, shortage case and pending return request so the shop can finish those decisions near the limit. At that boundary, other activity can be blocked until an outstanding decision closes. At capacity, export the full journal for your records. A separate browser profile provides a fresh shop. Clearing site data also clears other demos on that origin.
 
 ## Earlier rehearsals
 

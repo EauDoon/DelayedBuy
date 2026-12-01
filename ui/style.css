@@ -2283,3 +2283,9 @@ dialog::backdrop {
 
 .sb-settlement, #sb-available-preview { margin-top: 1rem; overflow-wrap: anywhere; }
 .sb-settlement a, #sb-available-preview a { text-decoration: underline; }
+
+#sb-request-form, .sb-request-history { margin-top: 1rem; }
+#sb-request-form label, #sb-decision-form label { min-width: 0; max-width: 100%; grid-template-columns: minmax(0,1fr); }
+#sb-decision-form select { min-width: 0; width: 100%; }
+#sb-request-preview, #sb-decision-preview, #sb-return-queue { overflow-wrap: anywhere; }
+#sb-request-preview:empty, #sb-decision-preview:empty { display: none; }

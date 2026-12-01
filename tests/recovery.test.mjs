@@ -207,3 +207,35 @@ test('an original mixed V5 receipt upgrades to a replay-checked V6 only upon sho
   assert.deepEqual(returned.reconciliation,{ok:true,fundedCents:9300,heldCents:0,paidCents:0,refundedCents:9300,issues:[]});
   assert.deepEqual(readMerchantBackup(JSON.stringify(returned)),afterReturn);
 });
+
+test('genuine V6 settles unchanged; V7 restores pending and decided return entitlements at locked prices', () => {
+  const originalText = readFileSync(new URL('./fixtures/merchant-audit-v2.5-settled.json',import.meta.url),'utf8');
+  const original = JSON.parse(originalText);
+  const prior = readMerchantBackup(originalText);
+  const exportState = journal => buildMerchantAudit({...merchantView(journal),journal});
+  assert.deepEqual(exportState(prior),original);
+  const order = original.orders[0];
+  const request = {type:'requestReturn',requestId:'customer-tray',orderId:order.id,actor:order.shopper,
+    sku:'TRAY',quantity:1,expectedAvailable:1,reason:'Handle cracked'};
+  const decision = {type:'decideReturn',requestId:'inspected',actor:'merchant',claimId:request.requestId,
+    decision:'accept',disposition:'write-off',reason:'Received with a cracked handle'};
+  const pending = merchantApply(prior,request);
+  const pendingAudit = exportState(pending);
+  assert.equal(pendingAudit.schema,'delayedbuy-merchant-audit/v7');
+  assert.deepEqual(pendingAudit.catalog,original.catalog);
+  assert.deepEqual(pendingAudit.reconciliation,original.reconciliation);
+  assert.deepEqual(readMerchantBackup(JSON.stringify(reorder(pendingAudit))),pending);
+  assert.throws(() => readMerchantBackup(JSON.stringify({...pendingAudit,schema:original.schema})),/schema/i);
+  const tampered = structuredClone(pendingAudit);
+  tampered.orders[0].returnRequests[0].quantity = 2;
+  assert.throws(() => readMerchantBackup(JSON.stringify(tampered)),/orders/);
+  const approved = merchantApply(readMerchantBackup(JSON.stringify(pendingAudit)),decision);
+  const final = exportState(approved);
+  assert.equal(final.schema,pendingAudit.schema);
+  assert.deepEqual(final.reconciliation,{ok:true,fundedCents:9300,heldCents:0,paidCents:0,refundedCents:9300,issues:[]});
+  assert.deepEqual(readMerchantBackup(JSON.stringify(final)),approved);
+  assert.deepEqual(recoveryPlan(pending,approved),{existing:pending.events.length,incoming:approved.events.length,missing:1,mode:'extend'});
+  const wrongLink = structuredClone(final);
+  wrongLink.orders[0].returns[0].claimId = 'other';
+  assert.throws(() => readMerchantBackup(JSON.stringify(wrongLink)),/orders/);
+});

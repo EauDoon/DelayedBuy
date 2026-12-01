@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Gsi1+GnLE0KU0xbhKBQL+N5j75GVHSHilrXzl9XEzZE='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-erruQmkDSo+9Ev6xC2z9FAGxy2HWx5Ai2P541Xg2J6k='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -2295,6 +2295,12 @@ dialog::backdrop {
 .sb-settlement, #sb-available-preview { margin-top: 1rem; overflow-wrap: anywhere; }
 .sb-settlement a, #sb-available-preview a { text-decoration: underline; }
 
+#sb-request-form, .sb-request-history { margin-top: 1rem; }
+#sb-request-form label, #sb-decision-form label { min-width: 0; max-width: 100%; grid-template-columns: minmax(0,1fr); }
+#sb-decision-form select { min-width: 0; width: 100%; }
+#sb-request-preview, #sb-decision-preview, #sb-return-queue { overflow-wrap: anywhere; }
+#sb-request-preview:empty, #sb-decision-preview:empty { display: none; }
+
 </style>
   <noscript><style>#primary-nav, .menu-button, .foot-nav { display: none }</style></noscript>
   
@@ -2368,6 +2374,8 @@ const FIELDS = {
   settlePartial: ['orderId', 'actor', 'lines', 'paidCents', 'refundedCents'],
   cancel: ['orderId', 'actor'],
   return: ['orderId', 'actor', 'sku', 'quantity', 'expectedReturned', 'disposition', 'reason'],
+  requestReturn: ['orderId', 'actor', 'sku', 'quantity', 'expectedAvailable', 'reason'],
+  decideReturn: ['actor', 'claimId', 'decision', 'disposition', 'reason'],
   advance: ['hours'],
 };
 
@@ -2450,6 +2458,19 @@ function command(input) {
     check(['restock', 'write-off'].includes(c.disposition), 'Choose restock or write-off.');
     check(label(c.reason), 'Give a return reason of 1 to 80 characters.');
   }
+  if (c.type === 'requestReturn') {
+    check(integer(c.quantity, 1, 99), 'Request a positive whole quantity of up to 99 units.');
+    check(integer(c.expectedAvailable, 0, 99), 'Invalid reviewed returnable quantity.');
+    check(label(c.reason), 'Give a return request reason of 1 to 80 characters.');
+  }
+  if (c.type === 'decideReturn') {
+    check(c.actor === 'merchant', 'Only the merchant may decide a return request.');
+    check(validId(c.claimId), 'Invalid return request ID.');
+    check(['accept', 'reject'].includes(c.decision), 'Choose accept or reject.');
+    check(c.decision === 'accept' ? ['restock', 'write-off'].includes(c.disposition) : c.disposition === null,
+      'Select a stock disposition only for an accepted return.');
+    check(label(c.reason), 'Give a decision reason of 1 to 80 characters.');
+  }
   if (c.type === 'advance') check([1, 24, 48].includes(c.hours), 'Advance the simulation by 1, 24 or 48 hours.');
   return c;
 }
@@ -2508,7 +2529,7 @@ function post(book, kind, values) {
 
 function opening() {
   const book = {now: START, catalog: new Map(), orders: new Map(), requests: new Map(),
-    entries: [], inventorySeq: new Map(), caseSeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
+    pendingClaims: new Map(), entries: [], inventorySeq: new Map(), caseSeq: new Map(), requestId: null, openOrders: new Set(), openShortages: new Map()};
   for (const [sku, name, priceCents, count] of SEED) {
     book.catalog.set(sku, product(sku, name, priceCents, count));
     post(book, 'opening stock', {sku, deltaOnHand: count});
@@ -2603,14 +2624,23 @@ function close(book, order, status, actor, at, settlement) {
   book.openOrders.delete(order);
 }
 
-function returnLine(book, c) {
-  const order = book.orders.get(c.orderId);
+function returnableQuantity(line) {
+  return (line.fulfilledQuantity ?? line.quantity) - (line.returnedQuantity ?? 0) - (line.pendingReturnQuantity ?? 0);
+}
+
+function purchasedLine(order, sku) {
   check(order?.status === 'completed', 'Only a completed sale can be returned.');
-  const line = order.lines.find(row => row.sku === c.sku);
+  const line = order.lines.find(row => row.sku === sku);
   check(line, 'This SKU is not on the completed receipt.');
+  return line;
+}
+
+function returnLine(book, c, claimId) {
+  const order = book.orders.get(c.orderId);
+  const line = purchasedLine(order, c.sku);
   const previous = line.returnedQuantity ?? 0;
   check(c.expectedReturned === previous, 'The receipt changed. Review the remaining quantity again.');
-  check(c.quantity <= (line.fulfilledQuantity ?? line.quantity) - previous, 'The return exceeds the units remaining on this receipt.');
+  check(c.quantity <= returnableQuantity(line), 'The return exceeds the unclaimed units remaining on this receipt.');
   const item = findProduct(book, c.sku);
   const restocked = c.disposition === 'restock' ? c.quantity : 0;
   const writtenOff = c.quantity - restocked;
@@ -2627,9 +2657,42 @@ function returnLine(book, c) {
   order.returnedCents = (order.returnedCents ?? 0) + refundCents;
   order.netPaidCents = (order.settlement?.paidCents ?? order.totalCents) - order.returnedCents;
   const {requestId, sku, quantity, disposition, reason} = c;
-  (order.returns ??= []).push({requestId, at: book.now, sku, quantity, disposition, reason, refundCents});
+  const link = claimId ? {claimId} : {};
+  (order.returns ??= []).push({requestId, at: book.now, sku, quantity, disposition, reason, refundCents, ...link});
   post(book, 'sale return', {orderId: order.id, sku, quantity, disposition, reason,
-    deltaOnHand: restocked, paidCents: -refundCents, refundedCents: refundCents});
+    deltaOnHand: restocked, paidCents: -refundCents, refundedCents: refundCents, ...link});
+}
+
+function requestReturn(book, c) {
+  const order = book.orders.get(c.orderId);
+  check(order && c.actor === order.shopper, 'Only the owning shopper may request a return.');
+  const line = purchasedLine(order, c.sku);
+  const available = returnableQuantity(line);
+  check(c.expectedAvailable === available, 'Returnable quantity changed. Review the receipt again.');
+  check(c.quantity <= available, 'The request exceeds the unclaimed fulfilled quantity.');
+  line.pendingReturnQuantity = (line.pendingReturnQuantity ?? 0) + c.quantity;
+  const claim = {id: c.requestId, orderId: order.id, shopper: c.actor, sku: c.sku, quantity: c.quantity,
+    priceCents: line.priceCents, reason: c.reason, requestedAt: book.now, status: 'pending',
+    decisionId: null, decidedAt: null, decisionReason: null, disposition: null, refundCents: 0};
+  (order.returnRequests ??= []).push(claim);
+  book.pendingClaims.set(claim.id, claim);
+}
+
+function decideReturn(book, c) {
+  const claim = book.pendingClaims.get(c.claimId);
+  check(claim, 'The return request is missing or already decided.');
+  const {orderId, sku, quantity} = claim;
+  const line = purchasedLine(book.orders.get(orderId), sku);
+  // Release this claim only. Other pending claims retain their entitlement.
+  line.pendingReturnQuantity -= quantity;
+  const accepted = c.decision === 'accept';
+  if (accepted) {
+    returnLine(book, {orderId, sku, quantity, requestId: c.requestId, expectedReturned: line.returnedQuantity ?? 0,
+      disposition: c.disposition, reason: c.reason}, claim.id);
+  }
+  Object.assign(claim, {status: accepted ? 'accepted' : 'rejected', decisionId: c.requestId, decidedAt: book.now,
+    decisionReason: c.reason, disposition: c.disposition, refundCents: accepted ? quantity * line.priceCents : 0});
+  book.pendingClaims.delete(claim.id);
 }
 
 function shortageCase(book, c) {
@@ -2693,6 +2756,12 @@ function apply(book, c) {
     case 'checkout':
       checkout(book, c);
       break;
+    case 'requestReturn':
+      requestReturn(book, c);
+      break;
+    case 'decideReturn':
+      decideReturn(book, c);
+      break;
     case 'return':
       returnLine(book, c);
       break;
@@ -2727,9 +2796,9 @@ function apply(book, c) {
     }
   }
   book.requests.set(c.requestId, JSON.stringify(c));
-  // Reserve one command to close each order and each case. At the boundary an
-  // operator can release orders, then resolve shortages using fresh counts.
-  check(book.requests.size + book.openOrders.size + book.openShortages.size <= LIMIT,
+  // Every outstanding reservation, shortage and return request must have room
+  // for its final decision, even if the rest of the journal is full.
+  check(book.requests.size + book.openOrders.size + book.openShortages.size + book.pendingClaims.size <= LIMIT,
     'Merchant journal capacity reached. Export the journal.');
 }
 
@@ -2761,6 +2830,43 @@ function merchantApply(state, input) {
   return {version: 2, events: [...state.events, c]};
 }
 
+// Reconcile each decision against its original line, the refund posting and
+// the receipt entry. Pending quantities are reserved for the submitting shopper.
+function reconcileClaims(book, order, claimPostings, issues) {
+  const pendingUnits = new Map();
+  if (!order.returnRequests) return pendingUnits;
+  const receipts = new Map();
+  for (const receipt of order.returns ?? []) {
+    if (!receipt.claimId) continue;
+    if (receipts.has(receipt.claimId)) issues.push('Duplicate return receipt for ' + receipt.claimId);
+    receipts.set(receipt.claimId, receipt);
+  }
+  for (const claim of order.returnRequests) {
+    const line = order.lines.find(l => l.sku === claim.sku);
+    const pending = claim.status === 'pending';
+    const accepted = claim.status === 'accepted';
+    const amount = accepted && line ? claim.quantity * line.priceCents : 0;
+    const posting = claimPostings.get(claim.id);
+    const receipt = receipts.get(claim.id);
+    if (order.status !== 'completed' || !line || claim.shopper !== order.shopper || claim.orderId !== order.id ||
+      line.priceCents !== claim.priceCents || claim.refundCents !== amount || pending !== book.pendingClaims.has(claim.id))
+      issues.push('Return request mismatch for ' + claim.id);
+    if (pending) pendingUnits.set(claim.sku, (pendingUnits.get(claim.sku) ?? 0) + claim.quantity);
+    if (accepted) {
+      if (!posting || !receipt || posting.orderId !== order.id || posting.paidCents !== -amount ||
+        posting.refundedCents !== amount || receipt.refundCents !== amount ||
+        [posting, receipt].some(row => row.requestId !== claim.decisionId || row.sku !== claim.sku ||
+          row.quantity !== claim.quantity || row.disposition !== claim.disposition || row.reason !== claim.decisionReason ||
+          row.at !== claim.decidedAt))
+        issues.push('Accepted request refund mismatch for ' + claim.id);
+    } else if (posting || receipt) issues.push('Unexpected refund for return request ' + claim.id);
+    claimPostings.delete(claim.id);
+    receipts.delete(claim.id);
+  }
+  if (receipts.size) issues.push('Unmatched return receipt for ' + order.id);
+  return pendingUnits;
+}
+
 // Compare postings with receipts and physical counts per SKU and per order.
 // A globally balanced transfer must not hide a misallocated receipt or unit.
 function reconcile(book) {
@@ -2768,6 +2874,7 @@ function reconcile(book) {
   const stock = new Map();
   const money = new Map();
   const returnLines = new Map();
+  const claimPostings = new Map();
   const settlementMovements = new Map();
   const activeCases = new Map();
   const totals = {fundedCents: 0, heldCents: 0, paidCents: 0, refundedCents: 0};
@@ -2803,6 +2910,10 @@ function reconcile(book) {
         settlementMovements.set(p.orderId, lines);
       }
       if (p.kind === 'sale return') {
+        if (p.claimId) {
+          if (claimPostings.has(p.claimId)) issues.push('Duplicate refund for return request ' + p.claimId);
+          claimPostings.set(p.claimId, p);
+        }
         const lines = returnLines.get(p.orderId) ?? new Map();
         const sums = lines.get(p.sku) ?? {quantity: 0, restocked: 0, writtenOff: 0, refundedCents: 0};
         sums.quantity += p.quantity;
@@ -2829,6 +2940,7 @@ function reconcile(book) {
   for (const order of book.orders.values()) {
     const active = book.openOrders.has(order);
     const sold = order.status === 'completed';
+    const pendingUnits = reconcileClaims(book, order, claimPostings, issues);
     let returnedCents = 0, releasedCents = 0;
     for (const line of order.lines) {
       const a = allocations.get(line.sku) ?? {reserved: 0, sold: 0, returned: 0, restocked: 0, writtenOff: 0};
@@ -2847,6 +2959,9 @@ function reconcile(book) {
       const writtenOff = line.writtenOffQuantity ?? 0;
       const refund = returned * line.priceCents;
       const posting = returnLines.get(order.id)?.get(line.sku);
+      const pending = line.pendingReturnQuantity ?? 0;
+      if (pending !== (pendingUnits.get(line.sku) ?? 0) || pending + returned > fulfilled)
+        issues.push('Return entitlement mismatch for ' + order.id + ' / ' + line.sku);
       if (returned > fulfilled || returned !== restocked + writtenOff ||
         returned !== (posting?.quantity ?? 0) || restocked !== (posting?.restocked ?? 0) ||
         writtenOff !== (posting?.writtenOff ?? 0) || refund !== (posting?.refundedCents ?? 0))
@@ -2871,6 +2986,7 @@ function reconcile(book) {
       ((order.settlement || returnedCents > 0) && order.netPaidCents !== saleCents - returnedCents))
       issues.push('Money mismatch for ' + order.id);
   }
+  if (claimPostings.size) issues.push('Refund postings lack a matching return request.');
   for (const item of book.catalog.values()) {
     const movements = stock.get(item.sku);
     const a = allocations.get(item.sku);
@@ -2894,7 +3010,7 @@ function merchantView(state) {
     reconciliation: reconcile(book)};
 }
 
-return { stocktakeReview, partialSettlementReview, merchantEventLimit, merchantState, merchantApply, merchantView };
+return { stocktakeReview, partialSettlementReview, returnableQuantity, merchantEventLimit, merchantState, merchantApply, merchantView };
 })();
 const demoModule1 = (() => {
 const { merchantView } = demoModule0;
@@ -2910,10 +3026,12 @@ const RETURNS_SCHEMA = 'delayedbuy-merchant-audit/v3';
 const STOCKTAKE_SCHEMA = 'delayedbuy-merchant-audit/v4';
 const SHORTAGE_SCHEMA = 'delayedbuy-merchant-audit/v5';
 const PARTIAL_SETTLEMENT_SCHEMA = 'delayedbuy-merchant-audit/v6';
+const RETURN_REQUEST_SCHEMA = 'delayedbuy-merchant-audit/v7';
 
 // A return adds quantity, disposition and net-refund projections that V2
 // readers cannot validate. Keep the V2 wire format for older event histories.
 function auditSchema(journal) {
+  if (journal.events.some(event => event.type === 'requestReturn')) return RETURN_REQUEST_SCHEMA;
   if (journal.events.some(event => event.type === 'settlePartial')) return PARTIAL_SETTLEMENT_SCHEMA;
   if (journal.events.some(event => event.type === 'shortage')) return SHORTAGE_SCHEMA;
   if (journal.events.some(event => event.type === 'stocktake')) return STOCKTAKE_SCHEMA;
@@ -2993,7 +3111,7 @@ function readMerchantBackup(rawText) {
   const packet = JSON.parse(rawText);
   if (!packet || typeof packet !== 'object' || Array.isArray(packet) ||
     Object.keys(packet).length !== HEADER_FIELDS.length || !HEADER_FIELDS.every(k => Object.hasOwn(packet, k)) ||
-    ![LEGACY_SCHEMA, RETURNS_SCHEMA, STOCKTAKE_SCHEMA, SHORTAGE_SCHEMA, PARTIAL_SETTLEMENT_SCHEMA].includes(packet.schema) || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
+    ![LEGACY_SCHEMA, RETURNS_SCHEMA, STOCKTAKE_SCHEMA, SHORTAGE_SCHEMA, PARTIAL_SETTLEMENT_SCHEMA, RETURN_REQUEST_SCHEMA].includes(packet.schema) || packet.currency !== 'SGD' || packet.moneyUnit !== 'cents')
     throw new Error('Expected a complete DelayedBuy merchant audit in SGD cents.');
   const expected = merchantView(packet.journal);
   if (packet.schema !== auditSchema(packet.journal)) throw new Error('Audit schema does not match its command history.');
@@ -3152,7 +3270,7 @@ function subscribeMerchant(refresh) {
 return { readMerchant, changeMerchant, restoreMerchant, subscribeMerchant };
 })();
 const demoModule3 = (() => {
-const { merchantView, stocktakeReview, partialSettlementReview } = demoModule0;
+const { merchantView, stocktakeReview, partialSettlementReview, returnableQuantity } = demoModule0;
 const { buildMerchantAudit, readMerchantBackup, recoveryPlan, merchantBackupByteLimit } = demoModule1;
 const { readMerchant, changeMerchant, restoreMerchant, subscribeMerchant } = demoModule2;
 
@@ -3193,6 +3311,68 @@ function returnHistory(order) {
     ' · Net paid ' + money(order.netPaidCents) + '</p>' +
     table(['Return time', 'SKU', 'Units', 'Disposition', 'Reason', 'Refund'], rows) + '</div>';
 }
+function requestHistory(order) {
+  if (!order.returnRequests?.length) return '';
+  const rows = order.returnRequests.map(r => [
+    esc(r.id) + '<small>' + stamp(r.requestedAt) + '</small>', esc(r.sku), r.quantity, money(r.priceCents), esc(r.reason),
+    esc(r.status) + (r.decidedAt == null ? '' : '<small>' + stamp(r.decidedAt) + '</small>'),
+    esc(r.decisionReason ?? '—'), esc(r.disposition ?? '—'), money(r.refundCents),
+  ]);
+  return '<div class="sb-request-history"><h4>Return requests</h4>' +
+    table(['Request', 'Item', 'Units', 'Locked unit price', 'Shopper reason', 'Status', 'Merchant reason', 'Disposition', 'Refund issued'], rows) + '</div>';
+}
+function requestForm(order, draft) {
+  if (order.status !== 'completed') return '';
+  const eligible = order.lines.filter(l => returnableQuantity(l) > 0);
+  if (!eligible.length) return '';
+  if (draft?.orderId !== order.id) return action('Request a return', 'data-sb="start-request" data-order="' + esc(order.id) + '"');
+  const line = eligible.find(l => l.sku === draft.sku);
+  if (!line) return '';
+  const remaining = returnableQuantity(line);
+  const cmd = draft.preview;
+  return '<form id="sb-request-form"><h4>Request a return</h4><div class="sb-fields"><label>Purchased item <select id="sb-request-sku">' +
+    options(eligible.map(l => [l.sku, l.sku + ' · ' + l.name]), draft.sku) + '</select></label>' +
+    '<label>Requested quantity <input id="sb-request-quantity" type="number" min="1" step="1" max="' + remaining +
+    '" value="' + esc(draft.quantity) + '" required></label><label>Shopper reason <input id="sb-request-reason" maxlength="80" required value="' +
+    esc(draft.reason) + '"></label>' + submit('Review return request') + action('Close request form', 'data-sb="close-request"') +
+    '</div><p>' + remaining + ' units eligible at the locked price of ' + money(line.priceCents) +
+    ' each. Units with a pending request are already under review.</p></form><div id="sb-request-preview" tabindex="-1">' +
+    (cmd ? '<div class="sb-quote"><h4>Review your return request</h4><p>Shopper ' + esc(cmd.actor) + ' · Receipt ' +
+      esc(order.id) + '</p><p>' + cmd.quantity + ' × ' + esc(line.name) + ' at ' + money(line.priceCents) + ' each. Refund if accepted: <strong>' +
+      money(cmd.quantity * line.priceCents) + '</strong>.</p><p>Reason · ' + esc(cmd.reason) +
+      '</p><p>Submitting sends the request to the merchant. Stock and funds change only if the merchant accepts it.</p><div class="sb-buttons">' +
+      action('Submit return request', 'id="sb-request-confirm" data-sb="submit-request"', true) +
+      action('Back to request', 'data-sb="back-request"') + '</div></div>' : '') + '</div>';
+}
+function pendingRequests(view) {
+  return view.orders.flatMap(order => (order.returnRequests ?? []).filter(r => r.status === 'pending'));
+}
+function returnQueue(view, draft) {
+  const pending = pendingRequests(view);
+  const claim = pending.find(r => r.id === draft.claimId);
+  const header = '<section class="panel" id="sb-return-queue"><h2>Pending return requests</h2>';
+  if (!claim) return header + '<p>No pending requests.</p></section>';
+  const total = money(claim.quantity * claim.priceCents);
+  const cmd = draft.preview;
+  return header + '<form id="sb-decision-form"><label>Pending request <select id="sb-decision-request">' +
+    options(pending.map(r => [r.id, r.sku + ' · Shopper ' + r.shopper + ' · ' + r.id]), claim.id) +
+    '</select></label><p>Receipt ' + esc(claim.orderId) + ' · Requested ' + stamp(claim.requestedAt) +
+    '</p><p>' + claim.quantity + ' × ' + esc(claim.sku) + ' at ' + money(claim.priceCents) + ' each. Requested refund ' + total +
+    '.</p><p>Shopper reason · ' + esc(claim.reason) + '</p><div class="sb-fields"><label>Decision <select id="sb-decision-action" required>' +
+    options([['','Choose a decision'],['accept','Accept return'],['reject','Reject return']], draft.decision) + '</select></label>' +
+    (draft.decision === 'accept' ? '<label>Stock disposition <select id="sb-decision-disposition" required>' +
+      options([['','Choose a disposition'],['restock','Restock for sale'],['write-off','Write off as unsellable']], draft.disposition) + '</select></label>' : '') +
+    '<label>Decision reason <input id="sb-decision-reason" maxlength="80" required value="' + esc(draft.reason) + '"></label>' +
+    submit('Review decision') + '</div></form><div id="sb-decision-preview" tabindex="-1">' + (cmd ?
+      '<div class="sb-quote"><h3>Review merchant decision</h3><p>Shopper ' + esc(claim.shopper) + ' · ' + claim.quantity + ' × ' +
+      esc(claim.sku) + ' at ' + money(claim.priceCents) + ' each.</p><p>' + (cmd.decision === 'accept' ?
+        'Accept and refund <strong>' + total + '</strong> in demo funds. ' +
+        (cmd.disposition === 'restock' ? 'Add the accepted units back to sellable stock.' : 'Record the accepted units as unsellable.') :
+        'Reject the request. The refund is ' + money(0) + ' and inventory stays unchanged. The units become eligible for a future request.') +
+      '</p><p>Decision reason · ' + esc(cmd.reason) + '</p><div class="sb-buttons">' +
+      action('Confirm decision', 'id="sb-decision-confirm" data-sb="confirm-decision"', true) + action('Back to decision', 'data-sb="back-decision"') +
+      '</div></div>' : '') + '</div></section>';
+}
 function allocation(item) {
   return item.shortageCaseId ? '0 · paused<small>Book less held: ' + (item.onHand - item.reserved) + '</small>' : item.available;
 }
@@ -3224,7 +3404,7 @@ function availablePreview(view, order, review) {
     '<div class="sb-buttons">' + action('Confirm available items', 'id="sb-available-confirm" data-sb="confirm-available" ' + target, true) +
     action('Back to receipt', 'data-sb="back-available" ' + target) + '</div></section>';
 }
-function receipt(order, operator, catalog = [], previewHtml = '') {
+function receipt(order, operator, catalog = [], previewHtml = '', requestDraft) {
   const open = order.status === 'cooling' || order.status === 'ready';
   const paused = open && order.lines.filter(l => catalog.some(p => p.sku === l.sku && p.shortageCaseId)).map(l => l.sku);
   const blocked = paused && paused.length > 0;
@@ -3240,9 +3420,10 @@ function receipt(order, operator, catalog = [], previewHtml = '') {
     stamp(order.createdAt) + '</dd></div><div><dt>Ready</dt><dd>' + stamp(order.readyAt) + '</dd></div><div><dt>Expires</dt><dd>' +
     stamp(order.expiresAt) + '</dd></div></dl>' + (blocked ? '<p>Completion paused for shortage on ' + esc(paused.join(', ')) +
       '. Your original expiry and cancellation option still apply.</p>' : '') + (open ? '<div class="sb-buttons">' + complete + review + cancel + '</div>' + previewHtml :
-      '<p>Closed ' + stamp(order.closedAt) + ' by ' + esc(order.closedBy) + '.</p>') + returnHistory(order) + '</article>';
+      '<p>Closed ' + stamp(order.closedAt) + ' by ' + esc(order.closedBy) + '.</p>') + returnHistory(order) + requestHistory(order) +
+      (operator ? '' : requestForm(order, requestDraft)) + '</article>';
 }
-function shop(view, shopper, cooling, basket, quote, available) {
+function shop(view, shopper, cooling, basket, quote, available, requestDraft) {
   const catalog = view.catalog.map(p => [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), allocation(p),
     '<input id="sb-qty-' + esc(p.sku) + '" data-quantity="' + esc(p.sku) + '" aria-label="Quantity for ' + esc(p.name) +
     '" type="number" min="0" max="99" step="1" value="' + esc(basket.get(p.sku) || 0) + '">']);
@@ -3252,7 +3433,7 @@ function shop(view, shopper, cooling, basket, quote, available) {
     hoursOptions(cooling) + '</select></label></div>' + table(['Item', 'Unit price', 'Allocatable', 'Quantity'], catalog) +
     submit('Review basket') + '</form><div id="sb-quote">' + quoteHtml(quote) + '</div></section><section class="panel" id="sb-receipts"><h2>Receipts for Shopper ' +
     esc(shopper) + '</h2>' + (orders.length ? orders.map(o => receipt(o, false, view.catalog,
-      available?.orderId === o.id ? availablePreview(view, o, available.review) : '')).join('') : '<p>No reservations yet.</p>') + '</section>';
+      available?.orderId === o.id ? availablePreview(view, o, available.review) : '', requestDraft)).join('') : '<p>No reservations yet.</p>') + '</section>';
 }
 function quoteHtml(quote) {
   if (!quote) return '';
@@ -3269,25 +3450,25 @@ function saleLine(view, draft) {
   const order = sales.find(o => o.id === draft.orderId) ?? sales[0];
   const sold = order?.lines.filter(l => fulfilledQuantity(l) > 0) ?? [];
   const line = sold.find(l => l.sku === draft.sku) ??
-    sold.find(l => (l.returnedQuantity || 0) < fulfilledQuantity(l)) ?? sold[0];
+    sold.find(l => returnableQuantity(l) > 0) ?? sold[0];
   return { sales, order, sold, line };
 }
 function returnDesk(view, draft, reviewed) {
   const { sales, order, sold, line } = saleLine(view, draft);
   const heading = '<h2>Sale returns</h2>';
   if (!order) return heading + '<p>Complete a purchase to review a return against its receipt.</p>';
-  const available = fulfilledQuantity(line) - (line.returnedQuantity || 0);
+  const available = returnableQuantity(line);
   const saleOptions = sales.map(o => [o.id, 'Shopper ' + o.shopper + ' · ' + money(o.settlement?.paidCents ?? o.totalCents) + ' · ' + o.id]);
   const skuOptions = sold.map(l => [l.sku, l.sku + ' · ' + l.name]);
   return heading + '<form id="sb-return-form"><div class="sb-fields"><label>Sale receipt <select id="sb-return-order">' +
     options(saleOptions, order.id) + '</select></label><label>Purchased item <select id="sb-return-sku">' +
     options(skuOptions, line.sku) + '</select></label></div><p>' + available + ' of ' + fulfilledQuantity(line) + ' purchased units returnable at ' +
-    money(line.priceCents) + ' per unit on the original receipt.</p>' + (available > 0 ?
+    money(line.priceCents) + ' per unit on the original receipt. ' + (line.pendingReturnQuantity || 0) + ' units pending merchant review.</p>' + (available > 0 ?
     '<div class="sb-fields"><label>Return quantity <input id="sb-return-quantity" type="number" min="1" step="1" max="' + available +
     '" value="' + esc(draft.quantity) + '" required></label><label>Stock disposition <select id="sb-return-disposition">' +
     options([['restock','Restock for sale'], ['write-off','Write off as unsellable']], draft.disposition) +
     '</select></label><label>Reason for return <input id="sb-return-reason" maxlength="80" value="' + esc(draft.reason) +
-    '" required></label>' + submit('Review return') + '</div>' : '<p>This line has been fully returned.</p>') +
+    '" required></label>' + submit('Review return') + '</div>' : (line.pendingReturnQuantity ? '<p>All remaining units are in the request queue.</p>' : '<p>This line has been fully returned.</p>')) +
     '</form><div id="sb-return-preview" tabindex="-1">' + (reviewed ? returnPreview(reviewed) : '') + '</div>' + receipt(order, true);
 }
 function returnPreview(reviewed) {
@@ -3413,7 +3594,7 @@ function shortageHistory(view, linkedCase) {
         (closed ? [opened, closed] : [opened]).map(e => [esc(e.kind), stamp(e.at), e.recorded, e.reservedAtCount, e.counted,
           e.deltaOnHand, esc(e.reason)])) + '</article>').join('') : '<p>' + (linkedCase ? 'This case is unavailable in this browser’s journal.' : 'No cases recorded.') + '</p>') + '</section>';
 }
-function operations(view, draft, reviewed, stocktake, shortage) {
+function operations(view, draft, reviewed, stocktake, shortage, decision) {
   const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
   const priceInput = ' type="number" min="0.01" max="100000" step="0.01" required';
   const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Allocatable', 'Gross sold', 'Returned', 'Restocked', 'Written off'], view.catalog.map(p =>
@@ -3428,7 +3609,7 @@ function operations(view, draft, reviewed, stocktake, shortage) {
     '<label>Item name <input id="sb-new-name" maxlength="80" required></label><label>Unit price (SGD) <input id="sb-new-price"' + priceInput + '></label>' +
     submit('List item') + '</form></div></section>' + stocktakeDesk(view, stocktake) + shortageDesk(view, shortage) + '<section class="panel" id="sb-queue"><h2>Open reservations</h2><p>Earliest expiry first. Releasing a reservation returns its stock and demo funds.</p>' +
     (open.length ? open.map(o => receipt(o, true, view.catalog)).join('') : '<p>Queue empty.</p>') + '</section>' +
-    '<section class="panel" id="sb-returns">' + returnDesk(view, draft, reviewed) + '</section>' +
+    returnQueue(view, decision) + '<section class="panel" id="sb-returns">' + returnDesk(view, draft, reviewed) + '</section>' +
     '<section class="panel"><h2>Simulation clock</h2><p>Time moves only when you advance it. All shoppers share this clock.</p>' +
     '<form id="sb-clock" class="sb-fields"><label>Advance by <select id="sb-advance">' + hoursOptions(1) + '</select></label>' + submit('Advance clock') + '</form></section>';
 }
@@ -3537,6 +3718,39 @@ function mountMerchant(main) {
   let recovery;
   const returnDraft = { orderId: '', sku: '', quantity: '1', disposition: 'restock', reason: '' };
   let reviewedReturn;
+  let requestDraft;
+  const decisionDraft = {};
+  function resetDecision(claimId = '') {
+    Object.assign(decisionDraft, { claimId, decision: '', disposition: '', reason: '', preview: null });
+  }
+  resetDecision();
+  function syncRequests() {
+    if (reviewedReturn) {
+      const { command } = reviewedReturn;
+      const sold = view.orders.find(o => o.id === command.orderId)?.lines.find(l => l.sku === command.sku);
+      if (!sold || (sold.returnedQuantity || 0) !== command.expectedReturned || returnableQuantity(sold) !== reviewedReturn.remaining) {
+        reviewedReturn = undefined;
+        showMessage('The returnable quantity changed. Review the current receipt before confirming.');
+      }
+    }
+    if (requestDraft) {
+      const order = view.orders.find(o => o.id === requestDraft.orderId && o.shopper === shopper);
+      const line = order?.lines.find(l => l.sku === requestDraft.sku);
+      if (!line || !returnableQuantity(line)) {
+        requestDraft = undefined;
+        showMessage('This receipt changed. Check its remaining returnable units.');
+      } else if (requestDraft.preview && returnableQuantity(line) !== requestDraft.preview.expectedAvailable) {
+        requestDraft.preview = null;
+        showMessage('The returnable quantity changed. Review your request again.');
+      }
+    }
+    const pending = pendingRequests(view);
+    if (!pending.some(r => r.id === decisionDraft.claimId)) {
+      if (decisionDraft.claimId && (decisionDraft.preview || decisionDraft.reason))
+        showMessage('That request is no longer pending. Review its decision on the receipt.');
+      resetDecision(pending[0]?.id);
+    }
+  }
   const stocktake = { counts: new Map(), note: '', reviewed: null };
   let countEpoch = 0;
   const shortage = { sku: null, expectedSeq: null, count: '', reason: '', preview: null };
@@ -3577,10 +3791,11 @@ function mountMerchant(main) {
 
   function draw(preserveFields = false) {
     if (!active || !view) return;
+    syncRequests();
     const focus = document.activeElement;
     const focusedId = content.contains(focus) ? focus.id : '';
     const saved = preserveFields && desk === 'Operations' ?
-      [...content.querySelectorAll('input,select')].filter(el => !el.closest('#sb-returns,#sb-stocktake,#sb-shortages')).map(el => [el.id, el.value]) : [];
+      [...content.querySelectorAll('input,select')].filter(el => !el.closest('#sb-returns,#sb-stocktake,#sb-shortages,#sb-return-queue')).map(el => [el.id, el.value]) : [];
     if (available) {
       let valid = false;
       try {
@@ -3610,8 +3825,8 @@ function mountMerchant(main) {
     }
     by('sb-now').textContent = stamp(view.now);
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
-    content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote, available) :
-      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage) : journal(view, recovery, linkedCase);
+    content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote, available, requestDraft) :
+      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage, decisionDraft) : journal(view, recovery, linkedCase);
     if (focusLinkedCase && by('sb-shortage-history')) {
       focusLinkedCase = false;
       by('sb-shortage-history').focus();
@@ -3625,6 +3840,8 @@ function mountMerchant(main) {
     if (focusedId) by(focusedId)?.focus({ preventScroll: true });
   }
   function unavailable(error) {
+    requestDraft = undefined;
+    resetDecision();
     closeAvailable();
     cancelCaseReview();
     cancelCountReview();
@@ -3647,14 +3864,6 @@ function mountMerchant(main) {
       if (recovery?.expected && JSON.stringify(recovery.expected) !== JSON.stringify(current.journal)) {
         discardPreview();
         showMessage('Local history changed. Select the audit again to review a fresh preview.');
-      }
-      if (reviewedReturn) {
-        const { command } = reviewedReturn;
-        const sold = current.orders.find(o => o.id === command.orderId)?.lines.find(l => l.sku === command.sku);
-        if (!sold || (sold.returnedQuantity || 0) !== command.expectedReturned) {
-          reviewedReturn = undefined;
-          showMessage('The returnable quantity changed. Review the current receipt before confirming.');
-        }
       }
       view = current;
       setInteractive(true);
@@ -3765,18 +3974,45 @@ function mountMerchant(main) {
       showMessage(error.message || 'The available-item review could not be opened.');
     }
   }
+  function reviewRequest() {
+    if (desk !== 'Shop' || !requestDraft) return;
+    const order = view.orders.find(o => o.id === requestDraft.orderId && o.shopper === shopper && o.status === 'completed');
+    const line = order?.lines.find(l => l.sku === requestDraft.sku);
+    const quantity = Number(requestDraft.quantity);
+    if (!line || !Number.isInteger(quantity) || quantity < 1 || quantity > returnableQuantity(line))
+      throw new Error('Choose a quantity within the remaining eligible units.');
+    const reason = requestDraft.reason.trim();
+    if (!reason) throw new Error('Enter a reason for the return request.');
+    requestDraft.preview = { type: 'requestReturn', requestId: newRequestId(), actor: shopper, orderId: order.id,
+      sku: line.sku, expectedAvailable: returnableQuantity(line), quantity, reason };
+    draw();
+    by('sb-request-preview')?.focus();
+  }
+  function reviewDecision() {
+    const draft = decisionDraft;
+    if (desk !== 'Operations' || !pendingRequests(view).some(r => r.id === draft.claimId)) return;
+    if (!['accept','reject'].includes(draft.decision)) throw new Error('Choose whether to accept or reject the request.');
+    if (draft.decision === 'accept' && !['restock','write-off'].includes(draft.disposition))
+      throw new Error('Choose how to handle the returned stock.');
+    const reason = draft.reason.trim();
+    if (!reason) throw new Error('Enter the merchant decision reason.');
+    draft.preview = { type: 'decideReturn', requestId: newRequestId(), actor: 'merchant', claimId: draft.claimId,
+      decision: draft.decision, disposition: draft.decision === 'accept' ? draft.disposition : null, reason };
+    draw(true);
+    by('sb-decision-preview')?.focus();
+  }
   function reviewReturn() {
     const { order, line } = saleLine(view, returnDraft);
     if (!line) throw new Error('Select a completed sale and a purchased item.');
     const expectedReturned = line.returnedQuantity || 0;
     const quantity = Number(returnDraft.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > fulfilledQuantity(line) - expectedReturned)
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > returnableQuantity(line))
       throw new Error('Enter a quantity within the remaining units for this receipt.');
     const reason = returnDraft.reason.trim();
     if (!reason) throw new Error('Enter a reason for this return.');
     const command = { type: 'return', actor: 'merchant', requestId: newRequestId(), orderId: order.id,
       sku: line.sku, quantity, expectedReturned, disposition: returnDraft.disposition, reason };
-    reviewedReturn = { command, priceCents: line.priceCents, shopper: order.shopper, name: line.name };
+    reviewedReturn = { command, remaining: returnableQuantity(line), priceCents: line.priceCents, shopper: order.shopper, name: line.name };
     by('sb-return-preview').innerHTML = returnPreview(reviewedReturn);
     by('sb-return-preview').focus();
     showMessage('Review the refund and stock disposition, then confirm the return.');
@@ -3863,7 +4099,16 @@ function mountMerchant(main) {
     if (event.target.hasAttribute('data-count-sku')) observeCount(event.target);
   });
   shell.addEventListener('input', event => {
-    if (event.target.closest('#sb-shortage-form')) {
+    if (event.target.closest('#sb-request-form') && requestDraft) {
+      requestDraft.preview = null;
+      by('sb-request-preview')?.replaceChildren();
+      if (event.target.id === 'sb-request-quantity') requestDraft.quantity = event.target.value;
+      if (event.target.id === 'sb-request-reason') requestDraft.reason = event.target.value;
+    } else if (event.target.closest('#sb-decision-form')) {
+      decisionDraft.preview = null;
+      by('sb-decision-preview')?.replaceChildren();
+      if (event.target.id === 'sb-decision-reason') decisionDraft.reason = event.target.value;
+    } else if (event.target.closest('#sb-shortage-form')) {
       cancelCaseReview();
       showMessage('');
       if (event.target.id === 'sb-shortage-reason') shortage.reason = event.target.value;
@@ -3888,7 +4133,20 @@ function mountMerchant(main) {
   });
   shell.addEventListener('change', event => {
     const { id, value } = event.target;
-    if (id === 'sb-shortage-sku') {
+    if (id === 'sb-request-sku' && requestDraft) {
+      Object.assign(requestDraft, { sku: value, quantity: '1', preview: null });
+      draw();
+    } else if (id === 'sb-decision-request') {
+      resetDecision(value);
+      draw(true);
+    } else if (id === 'sb-decision-action' || id === 'sb-decision-disposition') {
+      if (id === 'sb-decision-action') {
+        decisionDraft.decision = value;
+        decisionDraft.disposition = '';
+      } else decisionDraft.disposition = value;
+      decisionDraft.preview = null;
+      draw(true);
+    } else if (id === 'sb-shortage-sku') {
       if (shortage.sku === value) return;
       resetCaseCount(value);
       shortage.expectedSeq = stockRevisions(view).get(value) || 0;
@@ -3909,6 +4167,7 @@ function mountMerchant(main) {
     } else if (event.target.id === 'sb-recovery-file') {
       previewFile(event.target.files[0]);
     } else if (event.target.id === 'sb-shopper') {
+      requestDraft = undefined;
       closeAvailable();
       shopper = event.target.value;
       clearQuote();
@@ -3922,6 +4181,8 @@ function mountMerchant(main) {
     const button = event.target.closest('button');
     if (!button || button.disabled || busy || !view) return;
     if (button.dataset.desk) {
+      requestDraft = undefined;
+      resetDecision();
       closeAvailable();
       linkedCase = undefined;
       cancelCaseReview();
@@ -3934,7 +4195,34 @@ function mountMerchant(main) {
       return;
     }
     const kind = button.dataset.sb;
-    if (kind === 'review-available' && desk === 'Shop') {
+    if (kind === 'start-request' && desk === 'Shop') {
+      const order = view.orders.find(o => o.shopper === shopper && o.id === button.dataset.order && o.status === 'completed');
+      const line = order?.lines.find(l => returnableQuantity(l) > 0);
+      if (!line) return;
+      requestDraft = { orderId: order.id, sku: line.sku, quantity: '1', reason: '', preview: null };
+      draw();
+      by('sb-request-sku')?.focus();
+    } else if (kind === 'close-request' || kind === 'back-request') {
+      if (!requestDraft) return;
+      const orderId = requestDraft.orderId;
+      if (kind === 'close-request') requestDraft = undefined;
+      else requestDraft.preview = null;
+      draw();
+      (by('sb-request-quantity') || shell.querySelector('[data-sb="start-request"][data-order="' + CSS.escape(orderId) + '"]'))?.focus();
+    } else if (kind === 'submit-request' && desk === 'Shop' && requestDraft?.preview?.actor === shopper) {
+      const command = requestDraft.preview;
+      requestDraft.preview = null;
+      writeChange(() => changeMerchant(command), 'Return request submitted for merchant review.', () => { requestDraft = undefined; });
+    } else if (kind === 'back-decision') {
+      decisionDraft.preview = null;
+      draw(true);
+      by('sb-decision-action')?.focus();
+    } else if (kind === 'confirm-decision' && desk === 'Operations' && decisionDraft.preview) {
+      const command = decisionDraft.preview;
+      decisionDraft.preview = null;
+      const success = command.decision === 'accept' ? 'Return request accepted. Refund recorded.' : 'Return request rejected.';
+      writeChange(() => changeMerchant(command), success, () => resetDecision());
+    } else if (kind === 'review-available' && desk === 'Shop') {
       reviewAvailable(button.dataset.order);
     } else if (kind === 'back-available' && desk === 'Shop') {
       const id = button.dataset.order;
@@ -4029,6 +4317,8 @@ function mountMerchant(main) {
       switch (event.target.id) {
         case 'sb-basket': review(); break;
         case 'sb-return-form': reviewReturn(); break;
+        case 'sb-request-form': reviewRequest(); break;
+        case 'sb-decision-form': reviewDecision(); break;
         case 'sb-stocktake-form': reviewStocktake(); break;
         case 'sb-shortage-form': reviewCase(); break;
         case 'sb-stock':
