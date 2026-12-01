@@ -952,6 +952,8 @@ def main():
         shortage_browser(standalone_path, static_site)
         from merchant_partial_browser import run as partial_browser
         partial_browser(standalone_path, static_site)
+        from merchant_return_requests_browser import run as request_browser
+        request_browser(standalone_path, static_site)
     return 0 if passed == len(run.cases) else 1
 
 

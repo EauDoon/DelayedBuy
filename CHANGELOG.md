@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.0 · 1 December 2026
+
+A shopper can request a return from their completed receipt. The merchant reviews the quantity, original price and reason, then accepts the received goods for restock or write-off, or rejects the request with an explanation. A pending request protects those units against overlapping claims and direct counter returns. Acceptance links one refund to that request. Rejection restores its return eligibility and records the reason on the receipt.
+
+Requests and decisions travel in V7 audits. Earlier histories retain their existing format. The migration regression starts from an actual 2.5 mixed settlement, restores a pending request in another profile and verifies the closed receipt and money postings after the merchant’s decision.
+
 ## 2.5.0 · 1 December 2026
 
 The owning shopper can settle a ready reservation affected by a shortage. The review shows which lines will be purchased at their original prices and which will be released for a refund. Confirmation settles the original hold atomically. The receipt retains every original line, records the fulfilled and released quantities, and limits later returns to units actually sold. A changed shortage case, an expired hold or a competing cancellation invalidates a pending confirmation.
