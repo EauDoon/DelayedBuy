@@ -1,4 +1,4 @@
-# DelayedBuy 2.6
+# DelayedBuy 2.7
 
 [Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to run a fictional shop in your browser. Receive stock, reserve a shopper’s basket through a cooling-off period, and match every unit and simulated SGD cent to a receipt. All prices, inventory and funds are local fixtures. Two shopper labels and one merchant share this browser’s database.
 
@@ -58,6 +58,16 @@ Only fulfilled units qualify. Items released during a shortage settlement never 
 
 The browser test starts with an actual 2.5 receipt for two released mugs and one purchased tray. Of the original SGD 93 hold, SGD 48 was already refunded and SGD 45 was paid. Asking to return the tray and rejecting the first request keep those balances. Receiving the tray on a subsequent accepted request refunds its original SGD 45, even after a price increase. Run `node --test tests/return-requests.test.mjs` and `python3 tests/merchant_return_requests_browser.py` to exercise this workflow, competing decisions and recovery in a fresh browser profile.
 
+### Replace a defective unit with the same item
+
+Open **Shop** as the shopper who owns a completed receipt. Choose **Request a return**, select the replacement remedy, and enter the fulfilled item, quantity and reason. The review states that the merchant must receive the defective units and hand over the same number of identical items. **Submit return request** records that choice. A pending replacement protects the requested units against another claim on the receipt. The shop commits replacement stock only at dispatch.
+
+In **Operations**, select that request and check the SKU, available stock and reason. Once the defective goods are at the counter, choose acceptance, enter a reason, then **Review decision → Confirm decision**. The shop records the defective units as written off and removes the new units from sellable stock. One dispatch updates the shelf and receipt together. A changed shelf count requires a new review. Another shopper’s reserved units and any SKU under an active shortage are unavailable for dispatch. The merchant can wait for stock, or reject the request with a reason.
+
+The receipt and **Journal** record both physical movements. An exchange keeps the original funded, paid and refunded amounts, gross sale quantity and locked unit price. The replacement carries the outstanding return entitlement from the original unit. If that replacement is defective it can be presented at the counter again. A later cash return retires the entitlement. Different SKUs, upgrades and price differences fall outside this desk.
+
+Run `node --test tests/exchange.test.mjs` and `python3 tests/merchant_exchange_browser.py` to follow a genuine 2.6 claim into 2.7. In the browser case, the original receipt has one paid tray and two released mugs. Dispatch changes the tray shelf from three to two and records one defective unit. SGD 45 paid and SGD 48 refunded stay fixed. A later cash return restores one tray and refunds its original SGD 45.
+
 ### Return part of a completed sale
 
 Open **Merchant sandbox → Operations → Sale returns**. Select the completed receipt and purchased item, enter the returned quantity and a reason, then choose **Restock for sale** or **Write off as unsellable**. **Review return** displays the simulated refund at the unit price saved on that receipt. **Confirm return** appends the decision, updates inventory and reports the refund on the shopper’s receipt.
@@ -78,7 +88,7 @@ For a reproducible example, the V2.1 browser fixture contains three mugs at SGD 
 
 The entire append runs in one IndexedDB transaction. If another tab changes the shop, review the file again. Storage failures roll back the append. Older files and divergent histories cannot replace local decisions. If the original database is damaged, keep it intact and use a fresh browser profile with a prior export. A missing backup cannot reconstruct data lost with the browser profile.
 
-Version 2.6 reads V2 through V7 merchant audits. Earlier histories retain their original format. Returns use V3, physical stocktakes use V4, and shortage cases use V5. A confirmed purchase of the available lines upgrades that history to `delayedbuy-merchant-audit/v6`, which requires version 2.5 or later to restore. Submitting a shopper return request upgrades that history to `delayedbuy-merchant-audit/v7`, which requires version 2.6 or later to restore. The original receipt, settlement, remaining entitlement, requests and decisions travel with the journal. Refresh tabs running an older build before continuing.
+Version 2.7 reads V2 through V8 merchant audits. Earlier histories retain their original format. Returns use V3, physical stocktakes use V4, and shortage cases use V5. A confirmed purchase of the available lines upgrades that history to `delayedbuy-merchant-audit/v6`, which requires version 2.5 or later to restore. Submitting a shopper cash-return request upgrades that history to `delayedbuy-merchant-audit/v7`, which requires version 2.6 or later to restore. Submitting a replacement request uses `delayedbuy-merchant-audit/v8`, which requires version 2.7 or later. Pending V7 requests retain their cash remedy. The original receipt, remaining entitlement and linked replacement movements travel with the journal. Refresh tabs running an older build before continuing.
 
 Files stay on-device. Validation establishes internal consistency. A person can create a different, internally consistent fictional shop, so use a file you recognise. The input limit is 32 MiB. Recovery retains the existing 1,000-command capacity and clock rules. A full journal can be restored for inspection. The original V1 checkout and reservation records use their own stores.
 

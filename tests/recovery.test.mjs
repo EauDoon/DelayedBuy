@@ -239,3 +239,47 @@ test('genuine V6 settles unchanged; V7 restores pending and decided return entit
   wrongLink.orders[0].returns[0].claimId = 'other';
   assert.throws(() => readMerchantBackup(JSON.stringify(wrongLink)),/orders/);
 });
+
+test('an actual pending V7 refund keeps its remedy; V8 exchange receipts recover without a second sale or refund', () => {
+  const oldText = readFileSync(new URL('./fixtures/merchant-audit-v2.6-pending.json',import.meta.url),'utf8');
+  const old = JSON.parse(oldText);
+  const oldState = readMerchantBackup(oldText);
+  const exportShop = journal => buildMerchantAudit({...merchantView(journal),journal});
+  assert.deepEqual(exportShop(oldState),old);
+  const order = old.orders[0];
+  const refundId = order.returnRequests[0].id;
+  const decide = {type:'decideExchange',requestId:'replacement',claimId:refundId,actor:'merchant',decision:'accept',
+    expectedSeq:old.entries.findLast(p => p.sku === 'TRAY').seq,reason:'Tray received at counter'};
+  assert.throws(() => merchantApply(oldState,decide));
+  const declined = merchantApply(oldState,{type:'decideReturn',claimId:refundId,requestId:'refund-declined',actor:'merchant',
+    decision:'reject',disposition:null,reason:'Shopper will request the same item'});
+  assert.equal(exportShop(declined).schema,old.schema);
+  const request = {type:'requestExchange',requestId:'replacement-asked',orderId:order.id,actor:'A',sku:'TRAY',quantity:1,
+    expectedAvailable:1,reason:'Defective handle'};
+  const pending = merchantApply(declined,request);
+  const pendingAudit = exportShop(pending);
+  assert.equal(pendingAudit.schema,'delayedbuy-merchant-audit/v8');
+  assert.deepEqual(pendingAudit.catalog,old.catalog);
+  assert.deepEqual(pendingAudit.reconciliation,old.reconciliation);
+  assert.deepEqual(readMerchantBackup(JSON.stringify(reorder(pendingAudit))),pending);
+  assert.throws(() => readMerchantBackup(JSON.stringify({...pendingAudit,schema:old.schema})),/schema/i);
+  const forgedPending = structuredClone(pendingAudit);
+  forgedPending.orders[0].returnRequests.at(-1).remedy = 'refund';
+  assert.throws(() => readMerchantBackup(JSON.stringify(forgedPending)),/orders/);
+  const done = merchantApply(pending,{...decide,claimId:request.requestId});
+  const issued = exportShop(done);
+  assert.deepEqual(issued.reconciliation,old.reconciliation);
+  assert.equal(issued.catalog.find(p => p.sku==='TRAY').onHand,2);
+  assert.deepEqual(readMerchantBackup(JSON.stringify(issued)),done);
+  assert.equal(recoveryPlan(pending,done).mode,'extend');
+  const altered = structuredClone(issued);
+  altered.entries.find(p => p.kind === 'replacement issued').deltaOnHand = 0;
+  assert.throws(() => readMerchantBackup(JSON.stringify(altered)),/entries/);
+  const swapped = structuredClone(issued);
+  swapped.orders[0].exchanges[0].claimId = refundId;
+  assert.throws(() => readMerchantBackup(JSON.stringify(swapped)),/orders/);
+  const refund = merchantApply(done,{type:'return',requestId:'later-refund',actor:'merchant',orderId:order.id,sku:'TRAY',
+    quantity:1,expectedReturned:0,disposition:'restock',reason:'Replacement sealed'});
+  assert.deepEqual(readMerchantBackup(JSON.stringify(exportShop(refund))),refund);
+  assert.equal(exportShop(refund).reconciliation.refundedCents,9300);
+});

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.0 · 1 December 2026
+
+Shoppers can request an identical replacement for defective fulfilled units. Merchant acceptance records the damaged units received and written off, and issues the same quantity from available shelf stock. Reserved units and SKUs with an open shortage are protected. Confirmation checks the SKU revision from review, including intervening movements that bring the shelf back to its earlier count.
+
+The original price, paid balance and remaining cash-return entitlement carry over to the replacement. Cash and exchange claims share the unclaimed quantity. The shopper’s selected remedy is binding. V8 journals restore pending requests and completed exchanges. Existing V2–V7 journals keep their format until an exchange request is submitted.
+
 ## 2.6.0 · 1 December 2026
 
 A shopper can request a return from their completed receipt. The merchant reviews the quantity, original price and reason, then accepts the received goods for restock or write-off, or rejects the request with an explanation. A pending request protects those units against overlapping claims and direct counter returns. Acceptance links one refund to that request. Rejection restores its return eligibility and records the reason on the receipt.

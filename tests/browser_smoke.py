@@ -954,6 +954,8 @@ def main():
         partial_browser(standalone_path, static_site)
         from merchant_return_requests_browser import run as request_browser
         request_browser(standalone_path, static_site)
+        from merchant_exchange_browser import run as exchange_browser
+        exchange_browser(standalone_path, static_site)
     return 0 if passed == len(run.cases) else 1
 
 

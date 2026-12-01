@@ -2289,3 +2289,7 @@ dialog::backdrop {
 #sb-decision-form select { min-width: 0; width: 100%; }
 #sb-request-preview, #sb-decision-preview, #sb-return-queue { overflow-wrap: anywhere; }
 #sb-request-preview:empty, #sb-decision-preview:empty { display: none; }
+
+.sb-exchange-history { margin-top: 1rem; }
+.sb-exchange-history a { text-decoration: underline; }
+#sb-exchange-history { overflow-wrap: anywhere; }

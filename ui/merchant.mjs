@@ -39,15 +39,25 @@ function returnHistory(order) {
     ' · Net paid ' + money(order.netPaidCents) + '</p>' +
     table(['Return time', 'SKU', 'Units', 'Disposition', 'Reason', 'Refund'], rows) + '</div>';
 }
+function remedyName(claim) { return claim.remedy === 'exchange' ? 'Identical replacement' : 'Cash refund'; }
+function exchangeHistory(order) {
+  if (!order.exchanges?.length) return '';
+  const rows = order.exchanges.map(e => [stamp(e.at), esc(e.sku), e.defectiveWrittenOffQuantity, e.replacementIssuedQuantity,
+    esc(e.claimId), '<a target="_blank" rel="noopener" href="#sandbox/exchange/' + esc(e.requestId) + '">' + esc(e.requestId) + '</a>']);
+  const affected = order.lines.filter(l => l.replacementIssuedQuantity);
+  return '<div class="sb-exchange-history"><h4>Replacement history</h4><p>Replacements retain the original paid entitlement. ' +
+    affected.map(l => esc(l.sku) + ' currently eligible: ' + returnableQuantity(l)).join(' · ') + '.</p>' +
+    table(['Issued at', 'SKU', 'Defective units written off', 'Replacements issued', 'Shopper request', 'Merchant decision / journal'], rows) + '</div>';
+}
 function requestHistory(order) {
   if (!order.returnRequests?.length) return '';
   const rows = order.returnRequests.map(r => [
-    esc(r.id) + '<small>' + stamp(r.requestedAt) + '</small>', esc(r.sku), r.quantity, money(r.priceCents), esc(r.reason),
+    esc(r.id) + '<small>' + stamp(r.requestedAt) + '</small>', remedyName(r), esc(r.sku), r.quantity, money(r.priceCents), esc(r.reason),
     esc(r.status) + (r.decidedAt == null ? '' : '<small>' + stamp(r.decidedAt) + '</small>'),
     esc(r.decisionReason ?? '—'), esc(r.disposition ?? '—'), money(r.refundCents),
   ]);
   return '<div class="sb-request-history"><h4>Return requests</h4>' +
-    table(['Request', 'Item', 'Units', 'Locked unit price', 'Shopper reason', 'Status', 'Merchant reason', 'Disposition', 'Refund issued'], rows) + '</div>';
+    table(['Request', 'Requested remedy', 'Item', 'Units', 'Locked unit price', 'Shopper reason', 'Status', 'Merchant reason', 'Disposition', 'Refund issued'], rows) + '</div>';
 }
 function requestForm(order, draft) {
   if (order.status !== 'completed') return '';
@@ -58,22 +68,43 @@ function requestForm(order, draft) {
   if (!line) return '';
   const remaining = returnableQuantity(line);
   const cmd = draft.preview;
+  const exchange = draft.remedy === 'replacement';
   return '<form id="sb-request-form"><h4>Request a return</h4><div class="sb-fields"><label>Purchased item <select id="sb-request-sku">' +
     options(eligible.map(l => [l.sku, l.sku + ' · ' + l.name]), draft.sku) + '</select></label>' +
+    '<label>Requested remedy <select id="sb-request-remedy">' +
+    options([['refund','Cash refund'], ['replacement','Identical replacement for a defective unit']], draft.remedy) + '</select></label>' +
     '<label>Requested quantity <input id="sb-request-quantity" type="number" min="1" step="1" max="' + remaining +
     '" value="' + esc(draft.quantity) + '" required></label><label>Shopper reason <input id="sb-request-reason" maxlength="80" required value="' +
     esc(draft.reason) + '"></label>' + submit('Review return request') + action('Close request form', 'data-sb="close-request"') +
     '</div><p>' + remaining + ' units eligible at the locked price of ' + money(line.priceCents) +
     ' each. Units with a pending request are already under review.</p></form><div id="sb-request-preview" tabindex="-1">' +
     (cmd ? '<div class="sb-quote"><h4>Review your return request</h4><p>Shopper ' + esc(cmd.actor) + ' · Receipt ' +
-      esc(order.id) + '</p><p>' + cmd.quantity + ' × ' + esc(line.name) + ' at ' + money(line.priceCents) + ' each. Refund if accepted: <strong>' +
-      money(cmd.quantity * line.priceCents) + '</strong>.</p><p>Reason · ' + esc(cmd.reason) +
-      '</p><p>Submitting sends the request to the merchant. Stock and funds change only if the merchant accepts it.</p><div class="sb-buttons">' +
+      esc(order.id) + '</p><p>' + cmd.quantity + ' × ' + esc(line.name) + ' at the original unit price of ' + money(line.priceCents) +
+      '.</p><p>' + (exchange ? '<strong>Identical replacement.</strong> If accepted, the merchant will write off ' + cmd.quantity +
+        ' defective units and issue ' + cmd.quantity + ' replacement units of ' + esc(line.sku) + '. Cash refund ' + money(0) +
+        '. Replacement stock is checked at acceptance. Your original paid entitlement continues.' :
+        '<strong>Cash refund.</strong> Refund if accepted: ' + money(cmd.quantity * line.priceCents) + '.') +
+      '</p><p>Reason · ' + esc(cmd.reason) + '</p><p>Submitting places the requested units under review. The merchant can accept or reject your chosen remedy.</p><div class="sb-buttons">' +
       action('Submit return request', 'id="sb-request-confirm" data-sb="submit-request"', true) +
       action('Back to request', 'data-sb="back-request"') + '</div></div>' : '') + '</div>';
 }
 function pendingRequests(view) {
   return view.orders.flatMap(order => (order.returnRequests ?? []).filter(r => r.status === 'pending'));
+}
+function exchangeLimit(item, quantity) {
+  if (item.shortageCaseId) return 'An active shortage pauses replacement dispatch for ' + item.sku + '.';
+  if (item.available < quantity) return 'Insufficient replacement stock. Only ' + item.available + ' units of ' + item.sku + ' are allocatable.';
+  return '';
+}
+function decisionEffect(cmd, claim, item) {
+  if (cmd.decision === 'reject') return 'Reject the request. The refund is ' + money(0) +
+    ' and inventory stays unchanged. The units become eligible for a future request.';
+  if (cmd.type === 'decideExchange') return 'Accept the identical replacement. Write off ' + claim.quantity +
+    ' defective units and issue ' + claim.quantity + ' sellable units of ' + esc(claim.sku) +
+    ' from available stock. Allocatable units will fall from ' + item.available + ' to ' + (item.available - claim.quantity) +
+    '. Cash refund <strong>' + money(0) + '</strong>. The shopper keeps the original paid entitlement.';
+  return 'Accept and refund <strong>' + money(claim.quantity * claim.priceCents) + '</strong> in demo funds. ' +
+    (cmd.disposition === 'restock' ? 'Add the accepted units back to sellable stock.' : 'Record the accepted units as unsellable.');
 }
 function returnQueue(view, draft) {
   const pending = pendingRequests(view);
@@ -81,22 +112,23 @@ function returnQueue(view, draft) {
   const header = '<section class="panel" id="sb-return-queue"><h2>Pending return requests</h2>';
   if (!claim) return header + '<p>No pending requests.</p></section>';
   const total = money(claim.quantity * claim.priceCents);
+  const exchange = claim.remedy === 'exchange';
+  const item = view.catalog.find(p => p.sku === claim.sku);
   const cmd = draft.preview;
   return header + '<form id="sb-decision-form"><label>Pending request <select id="sb-decision-request">' +
-    options(pending.map(r => [r.id, r.sku + ' · Shopper ' + r.shopper + ' · ' + r.id]), claim.id) +
+    options(pending.map(r => [r.id, r.sku + ' · ' + remedyName(r) + ' · Shopper ' + r.shopper + ' · ' + r.id]), claim.id) +
     '</select></label><p>Receipt ' + esc(claim.orderId) + ' · Requested ' + stamp(claim.requestedAt) +
-    '</p><p>' + claim.quantity + ' × ' + esc(claim.sku) + ' at ' + money(claim.priceCents) + ' each. Requested refund ' + total +
-    '.</p><p>Shopper reason · ' + esc(claim.reason) + '</p><div class="sb-fields"><label>Decision <select id="sb-decision-action" required>' +
+    '</p><p>' + claim.quantity + ' × ' + esc(claim.sku) + ' at ' + money(claim.priceCents) + ' each.</p><p>Shopper’s remedy · <strong>' + remedyName(claim) + '</strong>. ' +
+    (exchange ? 'Accepting will write off the defective units and issue the same SKU. Allocatable now: ' + item.available + '. Cash refund ' + money(0) +
+      '. ' + esc(exchangeLimit(item, claim.quantity)) : 'Requested refund ' + total + '.') +
+    '</p><p>Shopper reason · ' + esc(claim.reason) + '</p><div class="sb-fields"><label>Decision <select id="sb-decision-action" required>' +
     options([['','Choose a decision'],['accept','Accept return'],['reject','Reject return']], draft.decision) + '</select></label>' +
-    (draft.decision === 'accept' ? '<label>Stock disposition <select id="sb-decision-disposition" required>' +
+    (!exchange && draft.decision === 'accept' ? '<label>Stock disposition <select id="sb-decision-disposition" required>' +
       options([['','Choose a disposition'],['restock','Restock for sale'],['write-off','Write off as unsellable']], draft.disposition) + '</select></label>' : '') +
     '<label>Decision reason <input id="sb-decision-reason" maxlength="80" required value="' + esc(draft.reason) + '"></label>' +
     submit('Review decision') + '</div></form><div id="sb-decision-preview" tabindex="-1">' + (cmd ?
       '<div class="sb-quote"><h3>Review merchant decision</h3><p>Shopper ' + esc(claim.shopper) + ' · ' + claim.quantity + ' × ' +
-      esc(claim.sku) + ' at ' + money(claim.priceCents) + ' each.</p><p>' + (cmd.decision === 'accept' ?
-        'Accept and refund <strong>' + total + '</strong> in demo funds. ' +
-        (cmd.disposition === 'restock' ? 'Add the accepted units back to sellable stock.' : 'Record the accepted units as unsellable.') :
-        'Reject the request. The refund is ' + money(0) + ' and inventory stays unchanged. The units become eligible for a future request.') +
+      esc(claim.sku) + ' at ' + money(claim.priceCents) + ' each.</p><p>' + decisionEffect(cmd, claim, item) +
       '</p><p>Decision reason · ' + esc(cmd.reason) + '</p><div class="sb-buttons">' +
       action('Confirm decision', 'id="sb-decision-confirm" data-sb="confirm-decision"', true) + action('Back to decision', 'data-sb="back-decision"') +
       '</div></div>' : '') + '</div></section>';
@@ -148,7 +180,7 @@ function receipt(order, operator, catalog = [], previewHtml = '', requestDraft) 
     stamp(order.createdAt) + '</dd></div><div><dt>Ready</dt><dd>' + stamp(order.readyAt) + '</dd></div><div><dt>Expires</dt><dd>' +
     stamp(order.expiresAt) + '</dd></div></dl>' + (blocked ? '<p>Completion paused for shortage on ' + esc(paused.join(', ')) +
       '. Your original expiry and cancellation option still apply.</p>' : '') + (open ? '<div class="sb-buttons">' + complete + review + cancel + '</div>' + previewHtml :
-      '<p>Closed ' + stamp(order.closedAt) + ' by ' + esc(order.closedBy) + '.</p>') + returnHistory(order) + requestHistory(order) +
+      '<p>Closed ' + stamp(order.closedAt) + ' by ' + esc(order.closedBy) + '.</p>') + returnHistory(order) + requestHistory(order) + exchangeHistory(order) +
       (operator ? '' : requestForm(order, requestDraft)) + '</article>';
 }
 function shop(view, shopper, cooling, basket, quote, available, requestDraft) {
@@ -325,8 +357,8 @@ function shortageHistory(view, linkedCase) {
 function operations(view, draft, reviewed, stocktake, shortage, decision) {
   const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
   const priceInput = ' type="number" min="0.01" max="100000" step="0.01" required';
-  const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Allocatable', 'Gross sold', 'Returned', 'Restocked', 'Written off'], view.catalog.map(p =>
-    [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.onHand, p.reserved, allocation(p), p.sold, p.returned || 0, p.restocked || 0, p.writtenOff || 0]));
+  const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Allocatable', 'Gross sold', 'Cash returns', 'Restocked', 'Cash returns written off', 'Replacements issued', 'Defects written off'], view.catalog.map(p =>
+    [esc(p.name) + '<small>' + esc(p.sku) + '</small>', money(p.priceCents), p.onHand, p.reserved, allocation(p), p.sold, p.returned || 0, p.restocked || 0, p.writtenOff || 0, p.replacementIssuedQuantity || 0, p.defectiveWrittenOffQuantity || 0]));
   const open = view.orders.filter(o => o.status === 'cooling' || o.status === 'ready').sort((a,b) => a.expiresAt - b.expiresAt);
   return '<section class="panel"><h2>Inventory</h2>' + stock + '<div class="sb-grids"><form id="sb-stock"><h3>Adjust stock</h3>' +
     '<label>Item <select id="sb-stock-sku">' + skuOptions + '</select></label><label>Units received (+) or written off (−) <input id="sb-stock-delta" type="number" min="-1000" max="1000" step="1" required></label>' +
@@ -375,7 +407,25 @@ function settlementHistory(view) {
         '<p>Later sale returns ' + money(o.returnedCents || 0) + ' · Net paid ' + money(o.netPaidCents) + '.</p></article>').join('') :
       '<p>No available-item purchases recorded.</p>') + '</section>';
 }
-function journal(view, recovery, linkedCase) {
+function exchangeJournal(view, linked) {
+  const exchanges = view.orders.flatMap(order => (order.exchanges ?? []).map(e => ({ order, e })));
+  const included = linked ? exchanges.filter(x => x.e.requestId === linked) : exchanges;
+  const recent = included.sort((a,b) => b.e.at - a.e.at).slice(0, 25);
+  const postings = new Map();
+  for (const p of view.entries) {
+    if (p.kind !== 'exchange write-off' && p.kind !== 'replacement issued') continue;
+    if (!postings.has(p.claimId)) postings.set(p.claimId, []);
+    postings.get(p.claimId).push(p);
+  }
+  return '<section class="panel" id="sb-exchange-history" tabindex="-1"><h2>Identical replacements</h2>' + (recent.length ?
+    '<p>Showing ' + recent.length + ' of ' + exchanges.length + ' accepted exchanges. Each decision links the defect write-off to the replacement dispatch. Demo funds stay unchanged.</p>' +
+    recent.map(({order,e}) => '<article class="sb-receipt"><h3>' + esc(e.sku) + ' · Shopper ' + esc(order.shopper) + '</h3><p>Receipt ' + esc(order.id) +
+      ' · Request ' + esc(e.claimId) + ' · Decision ' + esc(e.requestId) + '</p><p>' + stamp(e.at) + ' · ' + esc(e.reason) + '</p>' +
+      table(['Entry', 'Movement', 'Units', 'On-hand change', 'Refund'], postings.get(e.claimId).map(p =>
+        [p.seq, esc(p.kind), p.quantity, p.deltaOnHand, money(p.refundedCents)])) + '</article>').join('') :
+    '<p>' + (linked ? 'This exchange is unavailable in the current journal.' : 'No replacements issued.') + '</p>') + '</section>';
+}
+function journal(view, recovery, linkedCase, linkedExchange) {
   const rec = view.reconciliation;
   const amounts = ['funded', 'held', 'paid', 'refunded'];
   const totals = amounts.map(k => '<div><dt>' + k + '</dt><dd>' + money(rec[k + 'Cents']) + '</dd></div>').join('');
@@ -390,7 +440,7 @@ function journal(view, recovery, linkedCase) {
     '</strong> · ' + view.catalog.length + ' items, ' + view.orders.length + ' receipts, ' + view.entries.length +
     ' postings.</p><dl class="sb-totals">' + totals + '</dl><p>Funded equals held plus net paid plus refunded. Refunds include reservation releases and sale returns. Gross sold units include later returns.</p>' +
     rec.issues.map(i => '<p>' + esc(i) + '</p>').join('') + action('Download audit JSON', 'data-sb="export"') +
-    '</section>' + recoveryPanel(recovery) + stocktakeHistory(view) + shortageHistory(view, linkedCase) + settlementHistory(view) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
+    '</section>' + recoveryPanel(recovery) + stocktakeHistory(view) + shortageHistory(view, linkedCase) + settlementHistory(view) + exchangeJournal(view, linkedExchange) + '<section class="panel"><h2>Journal postings</h2><p>Showing the latest ' + entries.length + ' of ' + view.entries.length +
     ' inventory and money postings. The download covers the entire journal.</p>' +
     table(['Entry', 'Time', 'Movement', 'Receipt', 'SKU', 'On-hand Δ', 'Reserved Δ', 'Funded Δ', 'Held Δ', 'Paid Δ', 'Refunded Δ'], entries) +
     '</section><section class="panel"><h2>Accepted commands</h2><p>Showing the latest ' + commands.length + ' of ' +
@@ -434,8 +484,9 @@ export function mountMerchant(main) {
   const message = by('sb-message');
   const baskets = { A: new Map(), B: new Map() };
   let linkedCase = location.hash.match(/^#sandbox\/case\/([A-Za-z0-9_-]{1,80})$/)?.[1];
-  let focusLinkedCase = Boolean(linkedCase);
-  let view, quote, desk = linkedCase ? 'Journal' : 'Shop', shopper = 'A', cooling = 24;
+  let linkedExchange = location.hash.match(/^#sandbox\/exchange\/([A-Za-z0-9_-]{1,80})$/)?.[1];
+  let focusLinkedHistory = Boolean(linkedCase || linkedExchange);
+  let view, quote, desk = linkedCase || linkedExchange ? 'Journal' : 'Shop', shopper = 'A', cooling = 24;
   let available;
   let choiceEpoch = 0;
   function closeAvailable() {
@@ -473,6 +524,14 @@ export function mountMerchant(main) {
       }
     }
     const pending = pendingRequests(view);
+    const cmd = decisionDraft.preview;
+    if (cmd?.type === 'decideExchange' && cmd.decision === 'accept') {
+      const claim = pending.find(r => r.id === cmd.claimId);
+      if (claim && (stockRevisions(view).get(claim.sku) || 0) !== cmd.expectedSeq) {
+        decisionDraft.preview = null;
+        showMessage('Replacement stock changed. Review the available units and decision again.');
+      }
+    }
     if (!pending.some(r => r.id === decisionDraft.claimId)) {
       if (decisionDraft.claimId && (decisionDraft.preview || decisionDraft.reason))
         showMessage('That request is no longer pending. Review its decision on the receipt.');
@@ -554,10 +613,10 @@ export function mountMerchant(main) {
     by('sb-now').textContent = stamp(view.now);
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
     content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote, available, requestDraft) :
-      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage, decisionDraft) : journal(view, recovery, linkedCase);
-    if (focusLinkedCase && by('sb-shortage-history')) {
-      focusLinkedCase = false;
-      by('sb-shortage-history').focus();
+      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage, decisionDraft) : journal(view, recovery, linkedCase, linkedExchange);
+    if (focusLinkedHistory && desk === 'Journal') {
+      focusLinkedHistory = false;
+      by(linkedExchange ? 'sb-exchange-history' : 'sb-shortage-history').focus();
     }
     if (by('sb-shortage-sku')) shortage.sku = by('sb-shortage-sku').value;
     if (by('sb-return-order')) {
@@ -711,21 +770,29 @@ export function mountMerchant(main) {
       throw new Error('Choose a quantity within the remaining eligible units.');
     const reason = requestDraft.reason.trim();
     if (!reason) throw new Error('Enter a reason for the return request.');
-    requestDraft.preview = { type: 'requestReturn', requestId: newRequestId(), actor: shopper, orderId: order.id,
+    requestDraft.preview = { type: requestDraft.remedy === 'replacement' ? 'requestExchange' : 'requestReturn', requestId: newRequestId(), actor: shopper, orderId: order.id,
       sku: line.sku, expectedAvailable: returnableQuantity(line), quantity, reason };
     draw();
     by('sb-request-preview')?.focus();
   }
   function reviewDecision() {
     const draft = decisionDraft;
-    if (desk !== 'Operations' || !pendingRequests(view).some(r => r.id === draft.claimId)) return;
+    const claim = pendingRequests(view).find(r => r.id === draft.claimId);
+    if (desk !== 'Operations' || !claim) return;
     if (!['accept','reject'].includes(draft.decision)) throw new Error('Choose whether to accept or reject the request.');
-    if (draft.decision === 'accept' && !['restock','write-off'].includes(draft.disposition))
+    if (claim.remedy !== 'exchange' && draft.decision === 'accept' && !['restock','write-off'].includes(draft.disposition))
       throw new Error('Choose how to handle the returned stock.');
     const reason = draft.reason.trim();
     if (!reason) throw new Error('Enter the merchant decision reason.');
-    draft.preview = { type: 'decideReturn', requestId: newRequestId(), actor: 'merchant', claimId: draft.claimId,
-      decision: draft.decision, disposition: draft.decision === 'accept' ? draft.disposition : null, reason };
+    const common = { requestId: newRequestId(), actor: 'merchant', claimId: claim.id, decision: draft.decision, reason };
+    if (claim.remedy === 'exchange') {
+      const item = view.catalog.find(p => p.sku === claim.sku);
+      const limit = exchangeLimit(item, claim.quantity);
+      if (draft.decision === 'accept' && limit) throw new Error(limit);
+      draft.preview = { type: 'decideExchange', ...common, expectedSeq: draft.decision === 'accept' ? (stockRevisions(view).get(claim.sku) || 0) : null };
+    } else {
+      draft.preview = { type: 'decideReturn', ...common, disposition: draft.decision === 'accept' ? draft.disposition : null };
+    }
     draw(true);
     by('sb-decision-preview')?.focus();
   }
@@ -861,7 +928,10 @@ export function mountMerchant(main) {
   });
   shell.addEventListener('change', event => {
     const { id, value } = event.target;
-    if (id === 'sb-request-sku' && requestDraft) {
+    if (id === 'sb-request-remedy' && requestDraft) {
+      Object.assign(requestDraft, { remedy: value, preview: null });
+      draw();
+    } else if (id === 'sb-request-sku' && requestDraft) {
       Object.assign(requestDraft, { sku: value, quantity: '1', preview: null });
       draw();
     } else if (id === 'sb-decision-request') {
@@ -913,6 +983,7 @@ export function mountMerchant(main) {
       resetDecision();
       closeAvailable();
       linkedCase = undefined;
+      linkedExchange = undefined;
       cancelCaseReview();
       cancelCountReview();
       clearReturnReview();
@@ -927,7 +998,7 @@ export function mountMerchant(main) {
       const order = view.orders.find(o => o.shopper === shopper && o.id === button.dataset.order && o.status === 'completed');
       const line = order?.lines.find(l => returnableQuantity(l) > 0);
       if (!line) return;
-      requestDraft = { orderId: order.id, sku: line.sku, quantity: '1', reason: '', preview: null };
+      requestDraft = { orderId: order.id, sku: line.sku, remedy: 'refund', quantity: '1', reason: '', preview: null };
       draw();
       by('sb-request-sku')?.focus();
     } else if (kind === 'close-request' || kind === 'back-request') {
@@ -940,7 +1011,8 @@ export function mountMerchant(main) {
     } else if (kind === 'submit-request' && desk === 'Shop' && requestDraft?.preview?.actor === shopper) {
       const command = requestDraft.preview;
       requestDraft.preview = null;
-      writeChange(() => changeMerchant(command), 'Return request submitted for merchant review.', () => { requestDraft = undefined; });
+      writeChange(() => changeMerchant(command), command.type === 'requestExchange' ?
+        'Replacement request submitted for merchant review.' : 'Return request submitted for merchant review.', () => { requestDraft = undefined; });
     } else if (kind === 'back-decision') {
       decisionDraft.preview = null;
       draw(true);
@@ -948,7 +1020,9 @@ export function mountMerchant(main) {
     } else if (kind === 'confirm-decision' && desk === 'Operations' && decisionDraft.preview) {
       const command = decisionDraft.preview;
       decisionDraft.preview = null;
-      const success = command.decision === 'accept' ? 'Return request accepted. Refund recorded.' : 'Return request rejected.';
+      const success = command.type === 'decideExchange' ?
+        (command.decision === 'accept' ? 'Replacement issued. Defective units written off.' : 'Replacement request rejected.') :
+        (command.decision === 'accept' ? 'Return request accepted. Refund recorded.' : 'Return request rejected.');
       writeChange(() => changeMerchant(command), success, () => resetDecision());
     } else if (kind === 'review-available' && desk === 'Shop') {
       reviewAvailable(button.dataset.order);
