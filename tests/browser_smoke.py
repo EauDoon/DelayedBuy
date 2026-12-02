@@ -960,6 +960,8 @@ def main():
         receiving_browser(standalone_path, static_site)
         from merchant_receipt_correction_browser import run as correction_browser
         correction_browser(standalone_path, static_site)
+        from merchant_repricing_browser import run as repricing_browser
+        repricing_browser(standalone_path, static_site)
     return 0 if passed == len(run.cases) else 1
 
 

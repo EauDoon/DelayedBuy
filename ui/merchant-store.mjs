@@ -1,4 +1,4 @@
-import { merchantState, merchantApply, merchantView, merchantEventLimit } from '../core/merchant.mjs';
+import { merchantState, merchantApply, applyReviewedPrice, merchantView, merchantEventLimit } from '../core/merchant.mjs';
 
 import { recoveryPlan } from '../core/recovery.mjs';
 
@@ -99,6 +99,9 @@ export function readMerchant() { return access(); }
 export function changeMerchant(command) {
   if (!command) return Promise.reject(new Error('A merchant command is required.'));
   return access(state => merchantApply(state, command));
+}
+export function changeReviewedPrice(command, revision) {
+  return access(state => applyReviewedPrice(state, command, revision));
 }
 // Compare against the committed journal inside the same transaction that appends
 // the missing rows. A failed append rolls back the entire suffix.

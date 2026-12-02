@@ -660,6 +660,20 @@ export function merchantEventLimit() { return LIMIT; }
 
 export function merchantState() { return {version: 2, events: []}; }
 
+// Price reviews depend only on the selected SKU's last catalog price write, including a round trip to the same amount.
+export function priceRevision(state, sku) {
+  return state.events.findLast(event => event.sku === sku && (event.type === 'price' || event.type === 'list'))?.requestId ?? null;
+}
+
+export function applyReviewedPrice(state, input, expectedRevision) {
+  check(input.type === 'price', 'Review a catalog price change.');
+  const next = merchantApply(state, input);
+  // An identical retry already posted this request. It cannot replace a later price.
+  if (next !== state)
+    check(priceRevision(state, input.sku) === expectedRevision, 'The catalog price changed. Enter a new price and review again.');
+  return next;
+}
+
 export function merchantApply(state, input) {
   const book = replay(state);
   const c = command(input);

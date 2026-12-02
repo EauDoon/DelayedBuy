@@ -1,6 +1,6 @@
-import { merchantApply, merchantView, stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines } from '../core/merchant.mjs';
+import { merchantApply, merchantView, priceRevision, stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines } from '../core/merchant.mjs';
 import { buildMerchantAudit, readMerchantBackup, recoveryPlan, merchantBackupByteLimit } from '../core/recovery.mjs';
-import { readMerchant, changeMerchant, restoreMerchant, subscribeMerchant } from './merchant-store.mjs';
+import { readMerchant, changeMerchant, changeReviewedPrice, restoreMerchant, subscribeMerchant } from './merchant-store.mjs';
 
 const sgd = new Intl.NumberFormat('en-SG', { style: 'currency', currency: 'SGD', currencyDisplay: 'code' });
 const clock = new Intl.DateTimeFormat('en-GB', {
@@ -354,7 +354,18 @@ function shortageHistory(view, linkedCase) {
         (closed ? [opened, closed] : [opened]).map(e => [esc(e.kind), stamp(e.at), e.recorded, e.reservedAtCount, e.counted,
           e.deltaOnHand, esc(e.reason)])) + '</article>').join('') : '<p>' + (linkedCase ? 'This case is unavailable in this browser’s journal.' : 'No cases recorded.') + '</p>') + '</section>';
 }
-function operations(view, draft, reviewed, stocktake, shortage, decision) {
+function repriceForm(view, draft) {
+  const item = view.catalog.find(p => p.sku === draft.sku) ?? view.catalog[0];
+  const choices = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]), item.sku);
+  const preview = draft.review ? '<div class="sb-quote"><p>' + esc(item.sku) + ' · Change ' + money(item.priceCents) +
+    ' to <strong>' + money(draft.review.priceCents) + '</strong>. Existing reservations keep their quoted price.</p>' +
+    action('Confirm price change', 'data-sb="confirm-price"', true) + action('Cancel price change', 'data-sb="cancel-price"') + '</div>' : '';
+  return '<form id="sb-reprice"><h3>Reprice an item</h3><label>Item <select id="sb-price-sku">' + choices +
+    '</select></label><p>Current unit price <strong id="sb-current-price">' + money(item.priceCents) +
+    '</strong></p><label>New unit price (SGD) <input id="sb-price" type="number" min="0.01" max="100000" step="0.01" required value="' +
+    esc(draft.raw) + '"></label>' + submit('Review price change') + '<div id="sb-price-preview" tabindex="-1">' + preview + '</div></form>';
+}
+function operations(view, draft, reviewed, stocktake, shortage, decision, price) {
   const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
   const priceInput = ' type="number" min="0.01" max="100000" step="0.01" required';
   const stock = table(['Item', 'Price', 'On hand', 'Reserved', 'Allocatable', 'Gross sold', 'Cash returns', 'Restocked', 'Cash returns written off', 'Replacements issued', 'Defects written off'], view.catalog.map(p =>
@@ -363,9 +374,7 @@ function operations(view, draft, reviewed, stocktake, shortage, decision) {
   return '<section class="panel"><h2>Inventory</h2>' + stock + '<div class="sb-grids"><form id="sb-stock"><h3>Adjust stock</h3>' +
     '<label>Item <select id="sb-stock-sku">' + skuOptions + '</select></label><label>Units received (+) or written off (−) <input id="sb-stock-delta" type="number" min="-1000" max="1000" step="1" required></label>' +
     '<label>Movement reason <input id="sb-stock-reason" maxlength="80" required placeholder="e.g. Delivery received"></label>' + submit('Record movement') +
-    '</form><form id="sb-reprice"><h3>Reprice an item</h3><label>Item <select id="sb-price-sku">' + skuOptions + '</select></label>' +
-    '<label>New unit price (SGD) <input id="sb-price"' + priceInput + '></label><p>Reserved baskets keep their original prices.</p>' + submit('Update price') +
-    '</form><form id="sb-list"><h3>List a new item</h3><label>SKU <input id="sb-new-sku" maxlength="24" required placeholder="e.g. VASE"></label>' +
+    '</form>' + repriceForm(view, price) + '<form id="sb-list"><h3>List a new item</h3><label>SKU <input id="sb-new-sku" maxlength="24" required placeholder="e.g. VASE"></label>' +
     '<label>Item name <input id="sb-new-name" maxlength="80" required></label><label>Unit price (SGD) <input id="sb-new-price"' + priceInput + '></label>' +
     submit('List item') + '</form></div></section>' + stocktakeDesk(view, stocktake) + shortageDesk(view, shortage) + '<section class="panel" id="sb-queue"><h2>Open reservations</h2><p>Earliest expiry first. Releasing a reservation returns its stock and demo funds.</p>' +
     (open.length ? open.map(o => receipt(o, true, view.catalog)).join('') : '<p>Queue empty.</p>') + '</section>' +
@@ -610,6 +619,7 @@ export function mountMerchant(main) {
   let requestDraft;
   const decisionDraft = {};
   const inbound = { reference: '', expected: new Map(), review: null };
+  let price = {sku: '', raw: ''};
   const correction = {};
   function resetCorrection(delivery, receiptId = delivery?.receipts.at(-1)?.requestId) {
     Object.assign(correction, {deliveryId: delivery?.id, receiptId, values: new Map(), observed: new Map(), reason: '', stale: false,
@@ -759,6 +769,10 @@ export function mountMerchant(main) {
   function draw(preserveFields = false) {
     if (!active || !view) return;
     syncRequests();
+    if (price.revision !== undefined && price.revision !== priceRevision(view.journal, price.sku)) {
+      price = {sku: price.sku, raw: ''};
+      showMessage('The catalog price changed. Enter a new price and review again.');
+    }
     if (desk === 'Receiving') {
       syncInbound();
       syncCorrection();
@@ -766,7 +780,7 @@ export function mountMerchant(main) {
     const focus = document.activeElement;
     const focusedId = content.contains(focus) ? focus.id : '';
     const saved = preserveFields && desk === 'Operations' ?
-      [...content.querySelectorAll('input,select')].filter(el => !el.closest('#sb-returns,#sb-stocktake,#sb-shortages,#sb-return-queue')).map(el => [el.id, el.value]) : [];
+      [...content.querySelectorAll('input,select')].filter(el => !el.closest('#sb-returns,#sb-stocktake,#sb-shortages,#sb-return-queue,#sb-reprice')).map(el => [el.id, el.value]) : [];
     if (available) {
       let valid = false;
       try {
@@ -797,7 +811,7 @@ export function mountMerchant(main) {
     by('sb-now').textContent = stamp(view.now);
     shell.querySelectorAll('[data-desk]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.desk === desk)));
     content.innerHTML = desk === 'Shop' ? shop(view, shopper, cooling, baskets[shopper], quote, available, requestDraft) :
-      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage, decisionDraft) :
+      desk === 'Operations' ? operations(view, returnDraft, reviewedReturn, stocktake, shortage, decisionDraft, price) :
       desk === 'Receiving' ? receiving(view, inbound, correction) : journal(view, recovery, linkedCase, linkedExchange);
     if (focusLinkedHistory && desk === 'Journal') {
       focusLinkedHistory = false;
@@ -1113,6 +1127,16 @@ export function mountMerchant(main) {
     if (event.target.hasAttribute('data-count-sku')) observeCount(event.target);
   });
   shell.addEventListener('input', event => {
+    if (event.target.id === 'sb-price') {
+      const sku = by('sb-price-sku').value;
+      if (!price.raw) price.revision = priceRevision(view.journal, sku);
+      price.sku = sku;
+      price.raw = event.target.value;
+      price.review = null;
+      if (!price.raw) price.revision = undefined;
+      by('sb-price-preview').replaceChildren();
+      return;
+    }
     if (event.target.closest('#sb-correction-form')) {
       clearCorrectionPreview();
       const sku = event.target.dataset.correctionSku;
@@ -1165,7 +1189,10 @@ export function mountMerchant(main) {
   });
   shell.addEventListener('change', event => {
     const { id, value } = event.target;
-    if (id === 'sb-correction-slip') {
+    if (id === 'sb-price-sku') {
+      price = {sku: value, raw: ''};
+      draw(true);
+    } else if (id === 'sb-correction-slip') {
       if (correction.receiptId !== value) {
         resetCorrection(view.deliveries.find(d => d.id === inbound.id), value);
         draw();
@@ -1228,6 +1255,7 @@ export function mountMerchant(main) {
     const button = event.target.closest('button');
     if (!button || button.disabled || busy || !view) return;
     if (button.dataset.desk) {
+      price = {sku: '', raw: ''};
       resetCorrection(view.deliveries?.find(d => d.id === inbound.id), correction.receiptId);
       invalidateInboundPreview();
       if (desk === 'Receiving' && button.dataset.desk !== desk) resetInbound(view.deliveries?.find(d => d.id === inbound.id));
@@ -1246,7 +1274,16 @@ export function mountMerchant(main) {
       return;
     }
     const kind = button.dataset.sb;
-    if (kind === 'restart-correction' && desk === 'Receiving') {
+    if (kind === 'confirm-price' && desk === 'Operations' && price.review) {
+      const {review, revision} = price;
+      writeChange(() => changeReviewedPrice(review, revision), 'Catalog price updated.', () => {
+        price = {sku: review.sku, raw: ''};
+      });
+    } else if (kind === 'cancel-price' && desk === 'Operations') {
+      price = {sku: price.sku, raw: ''};
+      draw(true);
+      by('sb-price').focus();
+    } else if (kind === 'restart-correction' && desk === 'Receiving') {
       resetCorrection(view.deliveries.find(d => d.id === inbound.id), correction.receiptId);
       draw();
       by('sb-correction-form')?.querySelector('input')?.focus();
@@ -1417,9 +1454,17 @@ export function mountMerchant(main) {
           commit({ ...req, type: 'stock', sku: value('sb-stock-sku'), delta: Number(value('sb-stock-delta')), reason: value('sb-stock-reason').trim() },
             'Stock movement recorded.');
           break;
-        case 'sb-reprice':
-          commit({ ...req, type: 'price', sku: value('sb-price-sku'), priceCents: asCents(value('sb-price')) }, 'Catalog price updated.');
+        case 'sb-reprice': {
+          const item = view.catalog.find(p => p.sku === price.sku);
+          const priceCents = asCents(value('sb-price'));
+          if (!item || price.revision === undefined || price.revision !== priceRevision(view.journal, item.sku))
+            throw new Error('Enter a current price proposal and review again.');
+          if (priceCents === item.priceCents) throw new Error('Enter a price different from the current unit price.');
+          price.review = {...req, type: 'price', sku: item.sku, priceCents};
+          draw(true);
+          by('sb-price-preview').focus();
           break;
+        }
         case 'sb-list':
           commit({ ...req, type: 'list', sku: value('sb-new-sku').trim().toUpperCase(),
             name: value('sb-new-name').trim(), priceCents: asCents(value('sb-new-price')) }, 'Item listed. Record a stock receipt to make it available.');
