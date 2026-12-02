@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Operations now previews the current and proposed price before confirmation. A competing price update for the same SKU invalidates the draft. Existing receipts keep their quoted prices, and successful changes keep the previous audit format. [Review a catalog price change](README.md#review-a-catalog-price-change).
+
 ## 2.9.0 · 1 December 2026
 
 A merchant can correct a posted packing slip after checking which units were sellable or damaged. The desk links the inspection reason and before-and-after counts to the original slip. Confirmation records every selected SKU together and moves only the resulting shelf difference. The shop protects reservations, refuses moved stock or competing corrections, and preserves shortfalls and closure history.

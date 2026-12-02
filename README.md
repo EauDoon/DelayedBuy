@@ -12,6 +12,12 @@
 
 From a checkout, run `python3 -m http.server 4173 --bind 127.0.0.1` and open [the local shop](http://127.0.0.1:4173/#sandbox). The [standalone HTML](https://github.com/EauDoon/DelayedBuy/raw/refs/heads/main/downloads/delayedbuy-demo.html) also bundles the sandbox. IndexedDB must be available for merchant writes. For consistent storage when using the download, serve the file at a fixed loopback address.
 
+### Review a catalog price change
+
+In **Operations → Reprice an item**, select a SKU and enter the proposed unit price. **Review price change** shows the current and proposed prices together. **Confirm price change** applies it to future baskets. Existing reservations retain their quoted prices.
+
+If another tab reprices that SKU while you are typing or reviewing, re-enter the proposal against the refreshed price. This also applies if the price moves away and back. Changes to another SKU leave the review available. **Cancel price change** discards the proposal. A successful change uses the existing journal price record, so older readers can still restore the shop.
+
 ### Receive a delivery against its packing slips
 
 Open **Merchant sandbox → Receiving** to track what the shop expects and what actually arrives. Use a fictional order reference and packing slips. The desk works entirely in this browser.
