@@ -1136,7 +1136,72 @@ def standalone_without_storage(page, base):
     return {'in_memory_hold_and_refund': True}
 
 
+def reopen_capacity_study(page):
+    fixture_path = ROOT / 'tests/fixtures/capacity-study-v1.json'
+    previous = json.loads(fixture_path.read_text())
+    picker = page.get_by_label('Open a saved study')
+    message = page.locator('#cap-message')
+    download = page.locator('#cap-download')
+    picker.set_input_files(fixture_path)
+    expect(message).to_contain_text('Saved study verified and opened')
+    expect(page.locator('#cap-trace')).to_have_value(previous['trace'])
+    expect(page.locator('#cap-window')).to_have_value('10')
+    expect(page.locator('#cap-stock')).to_have_value('1')
+    expect(page.locator('#cap-preset')).to_have_value('custom')
+    original_results = page.locator('#cap-results').inner_text()
+    with page.expect_download() as saved:
+        download.click()
+    assert json.loads(Path(saved.value.path()).read_text()) == previous
+
+    changed = {**previous, 'fifo': {**previous['fifo'], 'rows': list(reversed(previous['fifo']['rows']))}}
+    picker.set_input_files({'name': 'changed.json', 'mimeType': 'application/json',
+                            'buffer': json.dumps(changed).encode()})
+    expect(message).to_contain_text('Saved results differ')
+    expect(download).to_be_enabled()
+    assert page.locator('#cap-results').inner_text() == original_results
+    expect(page.locator('#cap-trace')).to_have_value(previous['trace'])
+
+    # Complete an older file read after the planner has changed the trace.
+    page.evaluate("""() => {
+        const read = File.prototype.text;
+        File.prototype.text = function () {
+            if (this.name !== 'delayed.json') return read.call(this);
+            return new Promise(resolve => { window.finishCapacityRead = () => resolve(read.call(this)); });
+        };
+        const input = document.querySelector('#cap-open');
+        const change = input.onchange;
+        input.onchange = function (event) {
+            const delayed = this.files[0]?.name === 'delayed.json';
+            const result = change.call(this, event);
+            if (delayed) window.pendingCapacityOpen = result;
+            return result;
+        };
+    }""")
+    delayed = {'name': 'delayed.json', 'mimeType': 'application/json', 'buffer': fixture_path.read_bytes()}
+    picker.set_input_files(delayed)
+    expect(message).to_have_text('Checking saved study…')
+    page.locator('#cap-trace').fill('0,2,0')
+    page.evaluate('async () => { window.finishCapacityRead(); await window.pendingCapacityOpen; }')
+    expect(page.locator('#cap-trace')).to_have_value('0,2,0')
+    expect(download).to_be_disabled()
+    expect(message).to_contain_text('Inputs changed')
+
+    # A newer file selection takes precedence, including when that file is invalid.
+    picker.set_input_files(delayed)
+    expect(message).to_have_text('Checking saved study…')
+    picker.set_input_files({'name': 'incomplete.json', 'mimeType': 'application/json', 'buffer': b'{}'})
+    expect(message).to_contain_text('Study could not be opened')
+    page.evaluate('async () => { window.finishCapacityRead(); await window.pendingCapacityOpen; }')
+    expect(message).to_contain_text('Study could not be opened')
+    expect(page.locator('#cap-trace')).to_have_value('0,2,0')
+    expect(download).to_be_disabled()
+    page.get_by_role('button', name='Compare policies').click()
+    expect(message).to_have_text('1 simulated request compared.')
+    expect(download).to_be_enabled()
+
+
 def capacity_journey(page, base):
+    reopen_capacity_study(page)
     expect(page.locator('#cap-results')).to_contain_text('FIFO with patience')
     page.locator('#cap-preset').select_option('expiry')
     page.locator('#cap-trace').fill('0,10,0\n1,1,3\n3,1,20')
