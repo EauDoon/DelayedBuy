@@ -5,11 +5,13 @@ It rejects unrecognized imports/exports rather than emitting a partial app.
 """
 import argparse
 import base64
+from contextlib import ExitStack
 import hashlib
 import mimetypes
 from pathlib import Path
 import re
 import shutil
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,13 +93,42 @@ def standalone(output):
     output.write_text(html)
 
 
-def pages(destination):
+def make_directory(path, rollback):
+    if path.is_dir():
+        return
+    make_directory(path.parent, rollback)
+    path.mkdir()
+    rollback.callback(path.rmdir)
+
+
+def pages(destination, rollback):
     if destination.exists() and any(destination.iterdir()):
         raise ValueError('Use an empty staging directory to avoid mixing release files')
     for path in STATIC:
         target = destination / path.relative_to(ROOT)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
+        make_directory(target.parent, rollback)
+        with path.open('rb') as source, target.open('xb') as output:
+            rollback.callback(target.unlink)
+            shutil.copyfileobj(source, output)
+
+
+def package(standalone_path, pages_path):
+    if standalone_path and pages_path and standalone_path.resolve().is_relative_to(pages_path.resolve()):
+        raise ValueError('Choose a standalone file outside the Pages staging directory')
+    with ExitStack() as rollback, ExitStack() as staging:
+        if standalone_path:
+            standalone_path = standalone_path.resolve()
+            make_directory(standalone_path.parent, rollback)
+            folder = staging.enter_context(tempfile.TemporaryDirectory(dir=standalone_path.parent))
+            staged_demo = Path(folder) / 'demo.html'
+            standalone(staged_demo)
+            if standalone_path.is_file():
+                shutil.copymode(standalone_path, staged_demo)
+        if pages_path:
+            pages(pages_path, rollback)
+        if standalone_path:
+            staged_demo.replace(standalone_path)
+        rollback.pop_all()
 
 
 if __name__ == '__main__':
@@ -107,7 +138,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if not (args.standalone or args.pages):
         parser.error('choose --standalone, --pages, or both')
-    if args.standalone:
-        standalone(args.standalone)
-    if args.pages:
-        pages(args.pages)
+    try:
+        package(args.standalone, args.pages)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f'Could not package demo: {error}\n')
