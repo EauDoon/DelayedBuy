@@ -276,4 +276,6 @@ Open **Capacity lab** from navigation (or append `#capacity` to the local or pub
 9. Compare returns, expired holds, unserved requests, mean admitted wait and utilization, with explicit denominators.
 10. Compare shorter and longer hold windows on the same trace and export the full reproducible JSON study.
 
+Use **Open a saved study** to replay a downloaded Capacity lab JSON (version 1, up to 512 KiB). The lab checks both policies, every request, and hold-window sensitivity against the saved trace before replacing the displayed study. You can edit the reopened inputs and compare again. If the file is incomplete or the results disagree, your current study stays open.
+
 These are deterministic fictional scenarios, not conversion estimates. The reservation clock also stops offering advance steps that exceed the supported date range.

@@ -1,0 +1,143 @@
+{
+  "schema": "delayedbuy/capacity-study@1",
+  "simulationOnly": true,
+  "trace": "0,10,0\n1,1,3\n3,1,20",
+  "units": 1,
+  "window": 10,
+  "rules": "At a tie, earlier input lines are admitted first; release precedes admission. Waiting through the exact patience cutoff is allowed. A visit at the hold deadline is too late. No sales or payments.",
+  "direct": {
+    "units": 1,
+    "window": 10,
+    "queue": false,
+    "rows": [
+      {
+        "id": 1,
+        "arrival": 0,
+        "need": 10,
+        "patience": 0,
+        "unit": 1,
+        "start": 0,
+        "end": 10,
+        "decisionAt": 10,
+        "status": "expired",
+        "wait": 0
+      },
+      {
+        "id": 2,
+        "arrival": 1,
+        "need": 1,
+        "patience": 3,
+        "unit": null,
+        "start": null,
+        "end": null,
+        "decisionAt": 1,
+        "status": "no stock",
+        "wait": 0
+      },
+      {
+        "id": 3,
+        "arrival": 3,
+        "need": 1,
+        "patience": 20,
+        "unit": null,
+        "start": null,
+        "end": null,
+        "decisionAt": 3,
+        "status": "no stock",
+        "wait": 0
+      }
+    ],
+    "first": 0,
+    "last": 10,
+    "accepted": 1,
+    "returns": 0,
+    "expiries": 1,
+    "turnedAway": 2,
+    "timedOut": 0,
+    "heldUnitMinutes": 10,
+    "availableUnitMinutes": 10,
+    "utilization": 1,
+    "meanAcceptedWait": 0
+  },
+  "fifo": {
+    "units": 1,
+    "window": 10,
+    "queue": true,
+    "rows": [
+      {
+        "id": 1,
+        "arrival": 0,
+        "need": 10,
+        "patience": 0,
+        "unit": 1,
+        "start": 0,
+        "end": 10,
+        "decisionAt": 10,
+        "status": "expired",
+        "wait": 0
+      },
+      {
+        "id": 2,
+        "arrival": 1,
+        "need": 1,
+        "patience": 3,
+        "unit": null,
+        "start": null,
+        "end": null,
+        "decisionAt": 4,
+        "status": "wait expired",
+        "wait": 3
+      },
+      {
+        "id": 3,
+        "arrival": 3,
+        "need": 1,
+        "patience": 20,
+        "unit": 1,
+        "start": 10,
+        "end": 11,
+        "decisionAt": 11,
+        "status": "return",
+        "wait": 7
+      }
+    ],
+    "first": 0,
+    "last": 11,
+    "accepted": 2,
+    "returns": 1,
+    "expiries": 1,
+    "turnedAway": 0,
+    "timedOut": 1,
+    "heldUnitMinutes": 11,
+    "availableUnitMinutes": 11,
+    "utilization": 1,
+    "meanAcceptedWait": 3.5
+  },
+  "delta": {
+    "accepted": 1,
+    "returns": 1
+  },
+  "sensitivity": [
+    {
+      "window": 5,
+      "accepted": 2,
+      "returns": 1,
+      "expired": 1,
+      "heldUnitMinutes": 6
+    },
+    {
+      "window": 10,
+      "accepted": 2,
+      "returns": 1,
+      "expired": 1,
+      "heldUnitMinutes": 11
+    },
+    {
+      "window": 20,
+      "accepted": 2,
+      "returns": 2,
+      "expired": 0,
+      "heldUnitMinutes": 11
+    }
+  ]
+}

@@ -1,3 +1,5 @@
+import { parseAuditJson, sameValue } from './audit-json.mjs';
+
 // Offline planning units are integer minutes. Each request describes when it arrives,
 // how long it would need the unit AFTER allocation, and how long it will wait.
 function integer(value, min, max, label) {
@@ -51,4 +53,24 @@ export function compareCapacity(trace, units, window) {
     rules:'At a tie, earlier input lines are admitted first; release precedes admission. Waiting through the exact patience cutoff is allowed. A visit at the hold deadline is too late. No sales or payments.',
     direct,fifo,delta:{accepted:fifo.accepted-direct.accepted,returns:fifo.returns-direct.returns},
     sensitivity:windows.map(w=>{const r=runCapacity(trace,units,w,true);return {window:w,accepted:r.accepted,returns:r.returns,expired:r.expiries,heldUnitMinutes:r.heldUnitMinutes};})};
+}
+
+// The largest current export has at most 400 audit rows across the two policies.
+export function capacityStudyByteLimit() { return 512 * 1024; }
+
+export function readCapacityStudy(rawText) {
+  const limit = capacityStudyByteLimit();
+  if (typeof rawText !== 'string' || rawText.length > limit ||
+      (rawText.length * 3 > limit && new TextEncoder().encode(rawText).length > limit)) {
+    throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
+  }
+  const saved = parseAuditJson(rawText);
+  if (saved?.schema !== 'delayedbuy/capacity-study@1' || saved.simulationOnly !== true) {
+    throw new Error('Choose a version 1 DelayedBuy Capacity lab study.');
+  }
+  const replayed = compareCapacity(saved.trace, saved.units, saved.window);
+  if (!sameValue(saved, replayed)) {
+    throw new Error('Saved results differ from the replay of these inputs.');
+  }
+  return replayed;
 }
