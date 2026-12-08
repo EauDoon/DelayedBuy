@@ -7,6 +7,7 @@ import argparse
 import base64
 from contextlib import ExitStack
 import hashlib
+import mimetypes
 from pathlib import Path
 import re
 import shutil
@@ -26,7 +27,7 @@ def embed_assets(text):
         if not asset.is_file():
             continue
         uri = './' + asset.relative_to(ROOT).as_posix()
-        mime = ASSET_TYPES.get(asset.suffix.lower())
+        mime = ASSET_TYPES.get(asset.suffix.lower()) or mimetypes.guess_type(asset.name)[0]
         if not mime:
             raise ValueError(f'Unknown content type for {asset.name}')
         data = 'data:' + mime + ';base64,' + base64.b64encode(asset.read_bytes()).decode()
