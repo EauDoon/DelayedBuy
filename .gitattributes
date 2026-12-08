@@ -1,2 +1,5 @@
 # SVGs are embedded as exact bytes in the reproducible standalone HTML.
 *.svg text eol=lf
+# These release files must match the packager byte for byte on every OS.
+/docs/index.html text eol=lf
+/downloads/delayedbuy-demo.html text eol=lf

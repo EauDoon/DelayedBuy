@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The Capacity lab compares a saved study against the current study, showing each request whose allocation, waiting time or outcome changed. Existing version 1 studies can be opened and compared offline. The standalone packager uses fixed media types for the bundled assets and writes UTF-8 consistently across operating systems.
+
 Operations now previews the current and proposed price before confirmation. A competing price update for the same SKU invalidates the draft. Existing receipts keep their quoted prices, and successful changes keep the previous audit format. [Review a catalog price change](README.md#review-a-catalog-price-change).
 
 ## 2.9.0 · 1 December 2026

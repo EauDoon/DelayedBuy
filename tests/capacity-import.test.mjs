@@ -36,3 +36,19 @@ test('the largest supported demand count from the current producer can be reopen
   assert.ok(Buffer.byteLength(pretty) < capacity.capacityStudyByteLimit());
   assert.deepEqual(capacity.readCapacityStudy(pretty), study);
 });
+
+test('compare decisions for the same demand when aggregate allocations hide a swap', () => {
+  const trace = '0,10,0\n2,6,0\n3,1,0';
+  const original = capacity.compareCapacity(trace, 1, 2);
+  const revised = capacity.compareCapacity(trace.replaceAll(',', ', '), 1, 3);
+  assert.equal(original.fifo.accepted, revised.fifo.accepted);
+  const { changedRequests, changes } = capacity.compareStudyOutcomes(original, revised);
+  assert.equal(changedRequests, 3);
+  assert.deepEqual(changes.filter(row => row.policy === 'fifo').map(({ id, before, after }) =>
+    [id, before.status, after.status, before.decisionAt, after.decisionAt]), [
+    [1, 'expired', 'expired', 2, 3], [2, 'expired', 'wait expired', 4, 2], [3, 'wait expired', 'return', 3, 4],
+  ]);
+  assert.deepEqual(capacity.compareStudyOutcomes(original, original), { changes: [], changedRequests: 0 });
+  const other = capacity.compareCapacity('2,6,0\n0,10,0\n3,1,0', 1, 3);
+  assert.throws(() => capacity.compareStudyOutcomes(original, other), /same requests/);
+});

@@ -1214,7 +1214,18 @@ def capacity_journey(page, base):
     packet = json.loads(Path(saved.value.path()).read_text())
     assert packet['simulationOnly'] and packet['delta']['accepted'] == 1
     assert [r['status'] for r in packet['fifo']['rows']] == ['expired', 'wait expired', 'return']
+    page.locator('#cap-window').fill('5')
+    page.locator('#cap-run').click()
+    compare = page.get_by_label('Compare against a saved study')
+    compare.set_input_files({'name': 'previous.json', 'mimeType': 'application/json', 'buffer': json.dumps(packet).encode()})
+    differences = page.locator('#cap-differences')
+    expect(differences).to_contain_text('2 of 3 requests changed')
+    changed_fifo = differences.get_by_role('row').filter(has=page.get_by_role('cell', name='FIFO', exact=True))
+    expect(changed_fifo).to_have_count(2)
+    assert [row.locator('td').nth(0).inner_text() for row in changed_fifo.all()] == ['1', '3']
     page.locator('#cap-trace').fill('0,,1')
+    expect(compare).to_be_disabled()
+    expect(differences).to_be_empty()
     page.locator('#cap-run').click()
     expect(page.locator('#cap-results')).to_be_empty()
     expect(page.locator('#cap-download')).to_be_disabled()
