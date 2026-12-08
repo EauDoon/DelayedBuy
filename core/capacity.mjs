@@ -74,3 +74,23 @@ export function readCapacityStudy(rawText) {
   }
   return replayed;
 }
+
+// Both studies are produced locally or replay-verified by readCapacityStudy.
+export function compareStudyOutcomes(previous, current) {
+  if (!sameValue(readDemand(previous.trace), readDemand(current.trace))) {
+    throw new Error('Choose a study with the same requests in the same input order.');
+  }
+  const changes = [];
+  const ids = new Set();
+  for (let i = 0; i < current.direct.rows.length; i++) {
+    for (const policy of ['direct', 'fifo']) {
+      const before = previous[policy].rows[i];
+      const after = current[policy].rows[i];
+      if (!sameValue(before, after)) {
+        changes.push({ id: after.id, policy, before, after });
+        ids.add(after.id);
+      }
+    }
+  }
+  return { changes, changedRequests: ids.size };
+}

@@ -1,4 +1,4 @@
-import { capacityStudyByteLimit, compareCapacity, readCapacityStudy } from '../core/capacity.mjs';
+import { capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, readCapacityStudy } from '../core/capacity.mjs';
 
 const presets = {
   rush:'0,120,0\n0,60,180\n15,600,30\n90,120,180\n120,40,60',
@@ -16,15 +16,19 @@ export function mountCapacity(main) {
   '<p><label>Stock units <input id="cap-stock" type="number" min="1" max="20" value="1"></label> <label>Hold window (minutes) <input id="cap-window" type="number" min="1" max="10080" value="1440"></label></p>'+
   '<label for="cap-trace">One request per line: arrival, visit delay after allocation, maximum queue wait (all in minutes)</label><textarea id="cap-trace" rows="6" cols="32"></textarea>'+
   '<p><button class="btn orange" type="button" id="cap-run">Compare policies</button> <button class="btn outline" type="button" id="cap-download">Download study JSON</button></p>'+
-  '<label for="cap-open">Open a saved study</label> <input id="cap-open" type="file" accept=".json,application/json" aria-describedby="cap-open-help"><p id="cap-open-help">A verified study replaces the inputs and results shown here. Its file stays on this device.</p><p role="status" id="cap-message"></p></section><div id="cap-results"></div></div>';
+  '<label for="cap-open">Open a saved study</label> <input id="cap-open" type="file" accept=".json,application/json" aria-describedby="cap-open-help"><p id="cap-open-help">A verified study replaces the inputs and results shown here. Its file stays on this device.</p>'+
+  '<label for="cap-compare">Compare against a saved study</label> <input id="cap-compare" type="file" accept=".json,application/json" aria-describedby="cap-compare-help"><p id="cap-compare-help">Choose an earlier study with the same requests in the same order to see which outcomes changed.</p><p role="status" id="cap-message"></p></section><div id="cap-differences"></div><div id="cap-results"></div></div>';
   const by=id=>main.querySelector('#cap-'+id);
   const trace=by('trace');trace.value=presets.rush;
   const open = by('open');
+  const compare = by('compare');
   let packet;
   let revision = 0;
 
   function show(study, prefix = '') {
     packet = study;
+    compare.disabled = false;
+    by('differences').replaceChildren();
     by('download').disabled=false;
     const count = study.direct.rows.length;
     by('message').textContent = prefix + count + (count === 1 ? ' simulated request compared.' : ' simulated requests compared.');
@@ -40,36 +44,55 @@ export function mountCapacity(main) {
     try {
       const study = compareCapacity(trace.value, by('stock').valueAsNumber, by('window').valueAsNumber);
       show(study);
-    } catch(e) {packet=null;by('download').disabled=true;by('results').replaceChildren();by('message').textContent=e.message;}
+    } catch(e) {dirty();by('message').textContent=e.message;}
   }
-  function dirty(){revision++;packet=null;by('download').disabled=true;by('results').replaceChildren();by('message').textContent='Inputs changed. Compare again to refresh the results.';}
+  function dirty(){revision++;packet=null;compare.disabled=true;by('download').disabled=true;by('results').replaceChildren();by('differences').replaceChildren();by('message').textContent='Inputs changed. Compare again to refresh the results.';}
   by('preset').onchange=()=>{trace.value=presets[by('preset').value];draw();};
   function markPreset() {
     by('preset').value = Object.keys(presets).find(key => presets[key] === trace.value) || 'custom';
   }
   for (const control of [by('stock'), by('window')]) control.oninput = dirty;
   trace.oninput = () => { markPreset(); dirty(); };
-  open.onchange = async () => {
+  function showDifferences(previous) {
+    const { changes, changedRequests } = compareStudyOutcomes(previous, packet);
+    const summary = changedRequests+' of '+packet.direct.rows.length+' requests changed.';
+    const details = changes.map(({ id, policy, before, after }) => [
+      id, policy === 'direct' ? 'Reject when full' : 'FIFO', before.status, after.status,
+      before.wait, after.wait, before.unit, after.unit, before.start, after.start, before.decisionAt, after.decisionAt,
+    ]);
+    by('differences').innerHTML = '<section class="panel"><h2>Saved and current study</h2><p>Saved: '+
+      previous.units+' stock, '+previous.window+' min hold. Current: '+packet.units+' stock, '+packet.window+' min hold.</p><p>'+summary+'</p>'+
+      (details.length ? table(['Request','Policy','Saved outcome','Current outcome','Saved wait (min)','Current wait (min)',
+        'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details) : '')+'</section>';
+    by('message').textContent = 'Saved study verified. '+summary;
+  }
+  async function selectStudy(input) {
     const selected = ++revision;
-    const file = open.files[0];
-    open.value = '';
+    const file = input.files[0];
+    input.value = '';
     if (!file) return;
-    const current = () => selected === revision && open.isConnected;
+    const current = () => selected === revision && input.isConnected;
     try {
       if (file.size > capacityStudyByteLimit()) throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
       by('message').textContent = 'Checking saved study…';
       const raw = await file.text();
       if (!current()) return;
       const study = readCapacityStudy(raw);
+      if (input === compare) {
+        showDifferences(study);
+        return;
+      }
       trace.value = study.trace;
       by('stock').value = study.units;
       by('window').value = study.window;
       markPreset();
       show(study, 'Saved study verified and opened. ');
     } catch (error) {
-      if (current()) by('message').textContent = 'Study could not be opened. ' + error.message;
+      if (current()) by('message').textContent = (input === compare ? 'Study could not be compared. ' : 'Study could not be opened. ') + error.message;
     }
-  };
+  }
+  open.onchange = () => selectStudy(open);
+  compare.onchange = () => selectStudy(compare);
   by('run').onclick=draw;
   by('download').onclick=()=>{
     if(!packet)return;

@@ -7,7 +7,6 @@ import argparse
 import base64
 from contextlib import ExitStack
 import hashlib
-import mimetypes
 from pathlib import Path
 import re
 import shutil
@@ -19,6 +18,7 @@ STATIC = [ROOT / 'index.html', ROOT / '.nojekyll', *sorted((ROOT / 'core').glob(
           *sorted(p for p in (ROOT / 'ui').rglob('*') if p.is_file())]
 IMPORT = re.compile(r"^import\s*\{([\w,\s]+)\}\s*from\s*['\"]([^'\"]+)['\"];?", re.M)
 EXPORT = re.compile(r'^export (?:async )?function (\w+)\(', re.M)
+ASSET_TYPES = {'.svg': 'image/svg+xml', '.webp': 'image/webp'}
 
 
 def embed_assets(text):
@@ -26,7 +26,7 @@ def embed_assets(text):
         if not asset.is_file():
             continue
         uri = './' + asset.relative_to(ROOT).as_posix()
-        mime = mimetypes.guess_type(asset.name)[0]
+        mime = ASSET_TYPES.get(asset.suffix.lower())
         if not mime:
             raise ValueError(f'Unknown content type for {asset.name}')
         data = 'data:' + mime + ';base64,' + base64.b64encode(asset.read_bytes()).decode()
@@ -47,7 +47,7 @@ def bundle_javascript():
         if path in active or path not in STATIC:
             raise ValueError(f'Unexpected module dependency: {path.name}')
         active.add(path)
-        source = path.read_text()
+        source = path.read_text(encoding='utf-8')
 
         def binding(match):
             target = emit(path.parent / match[2])
@@ -74,8 +74,8 @@ def bundle_javascript():
 
 
 def standalone(output):
-    html = (ROOT / 'index.html').read_text()
-    css = embed_assets((ROOT / 'ui/style.css').read_text())
+    html = (ROOT / 'index.html').read_text(encoding='utf-8')
+    css = embed_assets((ROOT / 'ui/style.css').read_text(encoding='utf-8'))
     script = bundle_javascript()
     html, count = re.subn(r'<link rel="stylesheet" href="\./ui/style.css">', lambda _: '<style>\n' + css + '\n</style>', html)
     if count != 1:
@@ -90,7 +90,7 @@ def standalone(output):
     html = html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy" content="' + policy + '">')
     html = html.replace('</body>', '<script>' + script + '</script>\n</body>')
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(html)
+    output.write_bytes(html.encode('utf-8'))
 
 
 def make_directory(path, rollback):

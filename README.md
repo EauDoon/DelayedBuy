@@ -58,6 +58,8 @@ In the [local demo](http://127.0.0.1:4173/), switch between the SGD card and USD
 
 **Report** compares 64 modeled card-funded scenarios and a separate fixed card-versus-wallet example. **Capacity lab** compares FIFO queueing with rejecting arrivals when stock is allocated. Change the trace or hold window, then export or reopen the study; it does not affect the shop. Neither model estimates actual conversion or offers an investment return.
 
+To compare two stock or hold-window settings, download the first study, keep its request lines in order and run the second setting. Choose **Compare against a saved study** and select the first file. The table shows which request changed under each policy, including waiting time, unit, allocation time and decision time. To compare two older exports, open one as the current study and select the other for comparison.
+
 ## What's here
 
 - `index.html`, `ui/` and `core/`: static app, interfaces, lamp illustration and ledgers. No external telemetry or payment integrations.
