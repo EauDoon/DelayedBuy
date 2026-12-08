@@ -1999,8 +1999,8 @@ dialog::backdrop {
 .reservation-page .res-metrics dd { font-size: 20px; font-weight: 650; margin: 4px 0 0; font-variant-numeric: tabular-nums }
 .reservation-page .res-evidence details { margin-top: 16px }
 .reservation-page .res-evidence summary { cursor: pointer; font-weight: 650; width: fit-content; padding: 4px 0 }
-.reservation-page .res-table-wrap { overflow: auto; margin-top: 10px }
-.reservation-page .res-table-wrap:focus-visible { outline: 3px solid #5950a7; outline-offset: 2px }
+.res-table-wrap { overflow: auto; margin-top: 10px }
+.res-table-wrap:focus-visible { outline: 3px solid #5950a7; outline-offset: 2px }
 @media (max-width: 720px) {
   .reservation-page .res-columns { grid-template-columns: minmax(0,1fr); gap: 14px }
   .reservation-page .res-offer { display: block }
