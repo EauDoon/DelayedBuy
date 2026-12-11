@@ -71,6 +71,7 @@ export function mountCapacity(main) {
     const file = input.files[0];
     input.value = '';
     if (!file) return;
+    if (input === compare) by('differences').replaceChildren();
     const current = () => selected === revision && input.isConnected;
     try {
       if (file.size > capacityStudyByteLimit()) throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
