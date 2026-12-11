@@ -52,3 +52,31 @@ test('compare decisions for the same demand when aggregate allocations hide a sw
   const other = capacity.compareCapacity('2,6,0\n0,10,0\n3,1,0', 1, 3);
   assert.throws(() => capacity.compareStudyOutcomes(original, other), /same requests/);
 });
+
+test('a portable comparison replays both sides before returning their request differences', () => {
+  const current = capacity.compareCapacity(source.trace, 1, 5);
+  const pair = capacity.capacityComparisonFile(source, current);
+  const reopened = capacity.openCapacityFile(JSON.stringify(pair));
+  assert.deepEqual(reopened.previous, source);
+  assert.deepEqual(reopened.current, current);
+  assert.equal(reopened.differences.changedRequests, 2);
+  assert.deepEqual(reopened.differences.changes.filter(row => row.policy === 'fifo')
+    .map(({id, before, after}) => [id, before.decisionAt, after.decisionAt]), [[1, 10, 5], [3, 11, 6]]);
+  assert.deepEqual(capacity.openCapacityFile(exported), { current: source });
+  assert.throws(() => capacity.readCapacityStudy(JSON.stringify(pair)));
+  const altered = { ...source, delta: { ...source.delta, accepted: 7 } };
+  const differentTrace = capacity.compareCapacity('0,2,0', 1, 5);
+  for (const file of [{ ...pair, previous: altered }, { ...pair, current: altered },
+    { ...pair, previous: differentTrace }, { ...pair, extra: 1 }, { ...pair, current: null }]) {
+    assert.throws(() => capacity.openCapacityFile(JSON.stringify(file)));
+  }
+});
+
+test('a full pair of 200-request studies fits the existing file limit and reopens', () => {
+  const trace = Array(200).fill('100800,10080,10080').join('\n');
+  const previous = capacity.compareCapacity(trace, 19, 10079);
+  const current = capacity.compareCapacity(trace, 20, 10080);
+  const raw = JSON.stringify(capacity.capacityComparisonFile(previous, current), null, 2) + '\n';
+  assert.ok(Buffer.byteLength(raw) < capacity.capacityStudyByteLimit());
+  assert.deepEqual(capacity.openCapacityFile(raw).current, current);
+});
