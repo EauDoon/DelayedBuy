@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The Capacity lab keeps the earlier study when a planner reruns a saved comparison or revises stock and hold settings. The revised comparison can be downloaded for another planner.
+
 Capacity lab comparisons can be downloaded and reopened in one file. Both studies are replayed before the lab restores the current inputs and displays the differences.
 
 Choosing a new comparison file in the Capacity lab clears the previous comparison immediately. If the file cannot be compared, the current study remains available to download.
