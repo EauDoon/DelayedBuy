@@ -31,6 +31,7 @@ export function mountCapacity(main) {
   const open = by('open');
   const compare = by('compare');
   let packet;
+  let earlierStudy;
   let revision = 0;
 
   function show(study, prefix = '') {
@@ -52,16 +53,34 @@ export function mountCapacity(main) {
     try {
       const study = compareCapacity(trace.value, by('stock').valueAsNumber, by('window').valueAsNumber);
       show(study);
+      if (earlierStudy) {
+        showDifferences(earlierStudy, study, compareStudyOutcomes(earlierStudy, study), 'Comparison updated. ');
+      }
     } catch(e) {dirty();by('message').textContent=e.message;}
   }
-  function dirty(){revision++;packet=null;compare.disabled=true;by('download').disabled=true;by('results').replaceChildren();by('differences').replaceChildren();by('message').textContent='Inputs changed. Compare again to refresh the results.';}
-  by('preset').onchange=()=>{trace.value=presets[by('preset').value];draw();};
+  function dirty() {
+    revision++;
+    packet = null;
+    compare.disabled = true;
+    by('download').disabled = true;
+    by('results').replaceChildren();
+    by('differences').replaceChildren();
+    by('message').textContent = earlierStudy
+      ? 'Settings changed. Compare policies to see the differences from the earlier study.'
+      : 'Inputs changed. Compare again to refresh the results.';
+  }
+  by('preset').onchange = () => {
+    earlierStudy = null;
+    trace.value = presets[by('preset').value];
+    draw();
+  };
   function markPreset() {
     by('preset').value = Object.keys(presets).find(key => presets[key] === trace.value) || 'custom';
   }
   for (const control of [by('stock'), by('window')]) control.oninput = dirty;
-  trace.oninput = () => { markPreset(); dirty(); };
+  trace.oninput = () => { earlierStudy = null; markPreset(); dirty(); };
   function showDifferences(previous, currentStudy, { changes, changedRequests }, prefix = 'Saved study verified. ') {
+    earlierStudy = previous;
     const summary = changedRequests+' of '+currentStudy.direct.rows.length+' requests changed.';
     const details = changes.map(({ id, policy, before, after }) => [
       id, policy === 'direct' ? 'Reject when full' : 'FIFO', before.status, after.status,
@@ -71,9 +90,17 @@ export function mountCapacity(main) {
       previous.units+' stock, '+previous.window+' min hold. Current: '+currentStudy.units+' stock, '+currentStudy.window+' min hold.</p><p>'+summary+'</p>'+
       (details.length ? table(['Request','Policy','Saved outcome','Current outcome','Saved wait (min)','Current wait (min)',
         'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details) : '')+
-      '<button class="btn outline" type="button" id="cap-download-comparison">Download comparison JSON</button></section>';
+      '<button class="btn outline" type="button" id="cap-download-comparison">Download comparison JSON</button> '+
+      '<button class="btn outline" type="button" id="cap-clear-comparison">Clear comparison</button></section>';
     by('download-comparison').onclick = () =>
       downloadJson(capacityComparisonFile(previous, currentStudy), 'delayedbuy-capacity-comparison.json');
+    by('clear-comparison').onclick = () => {
+      revision++;
+      earlierStudy = null;
+      by('differences').replaceChildren();
+      by('message').textContent = 'Comparison cleared. The current study is still open.';
+      compare.focus();
+    };
     by('message').textContent = prefix + summary;
   }
   async function selectStudy(input) {
@@ -81,7 +108,10 @@ export function mountCapacity(main) {
     const file = input.files[0];
     input.value = '';
     if (!file) return;
-    if (input === compare) by('differences').replaceChildren();
+    if (input === compare) {
+      earlierStudy = null;
+      by('differences').replaceChildren();
+    }
     const current = () => selected === revision && input.isConnected;
     try {
       if (file.size > capacityStudyByteLimit()) throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
@@ -94,6 +124,7 @@ export function mountCapacity(main) {
         return;
       }
       const { current: study, previous, differences } = openCapacityFile(raw);
+      earlierStudy = null;
       trace.value = study.trace;
       by('stock').value = study.units;
       by('window').value = study.window;
