@@ -1239,9 +1239,37 @@ def capacity_journey(page, base):
     expect(differences).to_be_empty()
     page.evaluate('window.finishCapacityRead()')
     expect(differences).to_contain_text('2 of 3 requests changed')
+    comparison_download = page.get_by_role('button', name='Download comparison JSON')
+    with page.expect_download() as download:
+        comparison_download.click()
+    assert download.value.suggested_filename == 'delayedbuy-capacity-comparison.json'
+    raw = Path(download.value.path()).read_bytes()
+    pair = json.loads(raw)
+    assert pair['previous'] == packet and pair['current']['window'] == 5
+
+    page.reload()
+    expect(differences).to_be_empty()
+    picker = page.get_by_label('Open a saved study')
+    picker.set_input_files({'name': 'comparison.json', 'mimeType': 'application/json', 'buffer': raw})
+    expect(page.locator('#cap-window')).to_have_value('5')
+    expect(differences).to_contain_text('Saved: 1 stock, 10 min hold. Current: 1 stock, 5 min hold.')
+    expect(differences).to_contain_text('2 of 3 requests changed')
+    assert [row.locator('td').nth(0).inner_text() for row in changed_fifo.all()] == ['1', '3']
+
+    # A valid current study must not be applied if the other half is inconsistent.
+    bad = {**pair, 'current': packet, 'previous': {**packet, 'window': 12}}
+    picker.set_input_files({'name': 'inconsistent.json', 'mimeType': 'application/json',
+                            'buffer': json.dumps(bad).encode()})
+    expect(page.locator('#cap-message')).to_contain_text('Study could not be opened')
+    expect(page.locator('#cap-window')).to_have_value('5')
+    with page.expect_download() as retained:
+        comparison_download.click()
+    assert Path(retained.value.path()).read_bytes() == raw
+
     page.locator('#cap-trace').fill('0,,1')
     expect(compare).to_be_disabled()
     expect(differences).to_be_empty()
+    expect(comparison_download).to_have_count(0)
     page.locator('#cap-run').click()
     expect(page.locator('#cap-results')).to_be_empty()
     expect(page.locator('#cap-download')).to_be_disabled()

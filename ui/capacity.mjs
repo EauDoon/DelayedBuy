@@ -1,4 +1,4 @@
-import { capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, readCapacityStudy } from '../core/capacity.mjs';
+import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, readCapacityStudy } from '../core/capacity.mjs';
 
 const presets = {
   rush:'0,120,0\n0,60,180\n15,600,30\n90,120,180\n120,40,60',
@@ -10,13 +10,21 @@ function table(headers, rows) {
   return '<div class="res-table-wrap" tabindex="0" role="region" aria-label="'+headers[0]+' comparison"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+
     rows.map(r=>'<tr>'+r.map(v=>'<td>'+(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
+function downloadJson(file, name) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2) + '\n'], {type: 'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 export function mountCapacity(main) {
   main.innerHTML = '<div class="frame workspace"><a class="backlink" href="#reservation">← 24-hour rehearsal</a><div class="kicker">Offline / Planning lab</div><h1>Plan stock for a pause.</h1><p class="intro">What changes when shoppers may wait for a unit? Replay a fictional arrival trace under two allocation policies. No checkout, inventory change or sales forecast.</p>'+
   '<section class="panel"><h2>Design a rehearsal</h2><label>Demand preset <select id="cap-preset"><option value="rush">Morning rush</option><option value="staggered">Staggered visits</option><option value="expiry">Expiry pressure</option><option value="custom" disabled>Custom trace</option></select></label>'+
   '<p><label>Stock units <input id="cap-stock" type="number" min="1" max="20" value="1"></label> <label>Hold window (minutes) <input id="cap-window" type="number" min="1" max="10080" value="1440"></label></p>'+
   '<label for="cap-trace">One request per line: arrival, visit delay after allocation, maximum queue wait (all in minutes)</label><textarea id="cap-trace" rows="6" cols="32"></textarea>'+
   '<p><button class="btn orange" type="button" id="cap-run">Compare policies</button> <button class="btn outline" type="button" id="cap-download">Download study JSON</button></p>'+
-  '<label for="cap-open">Open a saved study</label> <input id="cap-open" type="file" accept=".json,application/json" aria-describedby="cap-open-help"><p id="cap-open-help">A verified study replaces the inputs and results shown here. Its file stays on this device.</p>'+
+  '<label for="cap-open">Open a saved study or comparison</label> <input id="cap-open" type="file" accept=".json,application/json" aria-describedby="cap-open-help"><p id="cap-open-help">A comparison restores both studies and their differences. Its file stays on this device.</p>'+
   '<label for="cap-compare">Compare against a saved study</label> <input id="cap-compare" type="file" accept=".json,application/json" aria-describedby="cap-compare-help"><p id="cap-compare-help">Choose an earlier study with the same requests in the same order to see which outcomes changed.</p><p role="status" id="cap-message"></p></section><div id="cap-differences"></div><div id="cap-results"></div></div>';
   const by=id=>main.querySelector('#cap-'+id);
   const trace=by('trace');trace.value=presets.rush;
@@ -53,18 +61,20 @@ export function mountCapacity(main) {
   }
   for (const control of [by('stock'), by('window')]) control.oninput = dirty;
   trace.oninput = () => { markPreset(); dirty(); };
-  function showDifferences(previous) {
-    const { changes, changedRequests } = compareStudyOutcomes(previous, packet);
-    const summary = changedRequests+' of '+packet.direct.rows.length+' requests changed.';
+  function showDifferences(previous, currentStudy, { changes, changedRequests }, prefix = 'Saved study verified. ') {
+    const summary = changedRequests+' of '+currentStudy.direct.rows.length+' requests changed.';
     const details = changes.map(({ id, policy, before, after }) => [
       id, policy === 'direct' ? 'Reject when full' : 'FIFO', before.status, after.status,
       before.wait, after.wait, before.unit, after.unit, before.start, after.start, before.decisionAt, after.decisionAt,
     ]);
     by('differences').innerHTML = '<section class="panel"><h2>Saved and current study</h2><p>Saved: '+
-      previous.units+' stock, '+previous.window+' min hold. Current: '+packet.units+' stock, '+packet.window+' min hold.</p><p>'+summary+'</p>'+
+      previous.units+' stock, '+previous.window+' min hold. Current: '+currentStudy.units+' stock, '+currentStudy.window+' min hold.</p><p>'+summary+'</p>'+
       (details.length ? table(['Request','Policy','Saved outcome','Current outcome','Saved wait (min)','Current wait (min)',
-        'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details) : '')+'</section>';
-    by('message').textContent = 'Saved study verified. '+summary;
+        'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details) : '')+
+      '<button class="btn outline" type="button" id="cap-download-comparison">Download comparison JSON</button></section>';
+    by('download-comparison').onclick = () =>
+      downloadJson(capacityComparisonFile(previous, currentStudy), 'delayedbuy-capacity-comparison.json');
+    by('message').textContent = prefix + summary;
   }
   async function selectStudy(input) {
     const selected = ++revision;
@@ -78,16 +88,18 @@ export function mountCapacity(main) {
       by('message').textContent = 'Checking saved study…';
       const raw = await file.text();
       if (!current()) return;
-      const study = readCapacityStudy(raw);
       if (input === compare) {
-        showDifferences(study);
+        const previous = readCapacityStudy(raw);
+        showDifferences(previous, packet, compareStudyOutcomes(previous, packet));
         return;
       }
+      const { current: study, previous, differences } = openCapacityFile(raw);
       trace.value = study.trace;
       by('stock').value = study.units;
       by('window').value = study.window;
       markPreset();
       show(study, 'Saved study verified and opened. ');
+      if (previous) showDifferences(previous, study, differences, 'Saved comparison verified and opened. ');
     } catch (error) {
       if (current()) by('message').textContent = (input === compare ? 'Study could not be compared. ' : 'Study could not be opened. ') + error.message;
     }
@@ -95,10 +107,8 @@ export function mountCapacity(main) {
   open.onchange = () => selectStudy(open);
   compare.onchange = () => selectStudy(compare);
   by('run').onclick=draw;
-  by('download').onclick=()=>{
-    if(!packet)return;
-    const url=URL.createObjectURL(new Blob([JSON.stringify(packet,null,2)+'\n'],{type:'application/json'}));
-    const a=document.createElement('a');a.href=url;a.download='delayedbuy-capacity-study.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  by('download').onclick = () => {
+    if (packet) downloadJson(packet, 'delayedbuy-capacity-study.json');
   };
   draw();
 }

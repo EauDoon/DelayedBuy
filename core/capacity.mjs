@@ -55,16 +55,19 @@ export function compareCapacity(trace, units, window) {
     sensitivity:windows.map(w=>{const r=runCapacity(trace,units,w,true);return {window:w,accepted:r.accepted,returns:r.returns,expired:r.expiries,heldUnitMinutes:r.heldUnitMinutes};})};
 }
 
-// The largest current export has at most 400 audit rows across the two policies.
+// Each study holds at most 400 audit rows; a comparison carries two studies.
 export function capacityStudyByteLimit() { return 512 * 1024; }
 
-export function readCapacityStudy(rawText) {
+function parseCapacityFile(rawText) {
   const limit = capacityStudyByteLimit();
   if (typeof rawText !== 'string' || rawText.length > limit ||
       (rawText.length * 3 > limit && new TextEncoder().encode(rawText).length > limit)) {
     throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
   }
-  const saved = parseAuditJson(rawText);
+  return parseAuditJson(rawText);
+}
+
+function verifyStudy(saved) {
   if (saved?.schema !== 'delayedbuy/capacity-study@1' || saved.simulationOnly !== true) {
     throw new Error('Choose a version 1 DelayedBuy Capacity lab study.');
   }
@@ -73,6 +76,27 @@ export function readCapacityStudy(rawText) {
     throw new Error('Saved results differ from the replay of these inputs.');
   }
   return replayed;
+}
+
+export function readCapacityStudy(rawText) {
+  return verifyStudy(parseCapacityFile(rawText));
+}
+
+const comparisonSchema = 'delayedbuy/capacity-comparison@1';
+
+export function capacityComparisonFile(previous, current) {
+  return { schema: comparisonSchema, previous, current };
+}
+
+export function openCapacityFile(rawText) {
+  const file = parseCapacityFile(rawText);
+  if (file?.schema !== comparisonSchema) return { current: verifyStudy(file) };
+  if (Object.keys(file).length !== 3 || !Object.hasOwn(file, 'previous') || !Object.hasOwn(file, 'current')) {
+    throw new Error('A comparison file must contain its previous and current studies.');
+  }
+  const previous = verifyStudy(file.previous);
+  const current = verifyStudy(file.current);
+  return { previous, current, differences: compareStudyOutcomes(previous, current) };
 }
 
 // Both studies are produced locally or replay-verified by readCapacityStudy.

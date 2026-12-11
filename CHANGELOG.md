@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Capacity lab comparisons can be downloaded and reopened in one file. Both studies are replayed before the lab restores the current inputs and displays the differences.
+
 Choosing a new comparison file in the Capacity lab clears the previous comparison immediately. If the file cannot be compared, the current study remains available to download.
 
 The Capacity lab compares a saved study against the current study, showing each request whose allocation, waiting time or outcome changed. Existing version 1 studies can be opened and compared offline. The standalone packager uses fixed media types for the bundled assets and writes UTF-8 consistently across operating systems.
