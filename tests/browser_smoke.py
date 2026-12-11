@@ -1230,6 +1230,8 @@ def capacity_journey(page, base):
     expect(differences).to_be_empty()
     assert page.locator('#cap-results').inner_text() == current_results
     expect(page.locator('#cap-download')).to_be_enabled()
+    page.locator('#cap-run').click()
+    expect(differences).to_be_empty()
     compare.set_input_files(previous)
     expect(differences).to_contain_text('2 of 3 requests changed')
 
@@ -1266,6 +1268,45 @@ def capacity_journey(page, base):
         comparison_download.click()
     assert Path(retained.value.path()).read_bytes() == raw
 
+    page.locator('#cap-run').click()
+    expect(differences).to_contain_text('2 of 3 requests changed')
+    page.locator('#cap-stock').fill('0')
+    page.locator('#cap-run').click()
+    expect(differences).to_be_empty()
+    expect(page.locator('#cap-download')).to_be_disabled()
+    page.locator('#cap-stock').fill('2')
+    page.locator('#cap-run').click()
+    expect(differences).to_contain_text('Saved: 1 stock, 10 min hold. Current: 2 stock, 5 min hold.')
+    expect(differences).to_contain_text('3 of 3 requests changed')
+    assert [[row.locator('td').nth(i).inner_text() for i in (0, 2, 3, 10, 11)]
+            for row in changed_fifo.all()] == [
+                ['1', 'expired', 'expired', '10', '5'],
+                ['2', 'wait expired', 'return', '4', '2'],
+                ['3', 'return', 'return', '11', '4'],
+            ]
+    with page.expect_download() as revised:
+        comparison_download.click()
+    revised_bytes = Path(revised.value.path()).read_bytes()
+    revised_pair = json.loads(revised_bytes)
+    assert revised_pair['previous'] == pair['previous']
+    assert revised_pair['current']['units'] == 2 and revised_pair['current']['window'] == 5
+    page.reload()
+    picker.set_input_files({'name': 'revised.json', 'mimeType': 'application/json', 'buffer': revised_bytes})
+    expect(differences).to_contain_text('3 of 3 requests changed')
+    page.locator('#cap-window').fill('10')
+    page.locator('#cap-run').click()
+    expect(differences).to_contain_text('Saved: 1 stock, 10 min hold. Current: 2 stock, 10 min hold.')
+    differences.get_by_role('button', name='Clear comparison').click()
+    page.locator('#cap-run').click()
+    expect(differences).to_be_empty()
+    expect(page.locator('#cap-download')).to_be_enabled()
+
+    compare.set_input_files(previous)
+    expect(comparison_download).to_be_visible()
+    page.locator('#cap-trace').fill('0,1,0')
+    page.locator('#cap-run').click()
+    expect(differences).to_be_empty()
+    expect(page.locator('#cap-download')).to_be_enabled()
     page.locator('#cap-trace').fill('0,,1')
     expect(compare).to_be_disabled()
     expect(differences).to_be_empty()

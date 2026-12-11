@@ -62,6 +62,8 @@ To compare two stock or hold-window settings, download the first study, keep its
 
 Choose **Download comparison JSON** to give another planner both settings in one file. In a fresh Capacity lab, **Open a saved study or comparison** replays both studies and restores the request-by-request comparison. An incomplete or inconsistent file leaves the open study in place.
 
+To try another setting against the same earlier study, change the stock or hold window and choose **Compare policies**. The table and the next comparison download use the revised settings. **Clear comparison** keeps the current study open. Editing the request trace or choosing a demand preset starts a new comparison.
+
 ## What's here
 
 - `index.html`, `ui/` and `core/`: static app, interfaces, lamp illustration and ledgers. No external telemetry or payment integrations.
