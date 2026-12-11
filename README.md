@@ -60,6 +60,8 @@ In the [local demo](http://127.0.0.1:4173/), switch between the SGD card and USD
 
 To compare two stock or hold-window settings, download the first study, keep its request lines in order and run the second setting. Choose **Compare against a saved study** and select the first file. The table shows which request changed under each policy, including waiting time, unit, allocation time and decision time. To compare two older exports, open one as the current study and select the other for comparison.
 
+Choose **Download comparison JSON** to give another planner both settings in one file. In a fresh Capacity lab, **Open a saved study or comparison** replays both studies and restores the request-by-request comparison. An incomplete or inconsistent file leaves the open study in place.
+
 ## What's here
 
 - `index.html`, `ui/` and `core/`: static app, interfaces, lamp illustration and ledgers. No external telemetry or payment integrations.
