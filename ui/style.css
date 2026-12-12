@@ -629,6 +629,10 @@ footer p {
   min-height: 60vh
 }
 
+#cap-open, #cap-compare, #cap-trace, #cap-stock, #cap-window, #cap-choice .btn {
+  max-width: 100%
+}
+
 .workspace {
   padding-block: 30px 60px;
   min-height: 66vh

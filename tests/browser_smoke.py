@@ -1218,6 +1218,8 @@ def compare_unchanged_requests(page):
         expect(rows.nth(0).locator('td')).to_have_text(['Stock utilization', '100.0%', '50.0%'])
         expect(rows.nth(1).locator('td')).to_have_text(['Occupied unit-minutes', '5', '5'])
         expect(rows.nth(2).locator('td')).to_have_text(['Available unit-minutes', '5', '10'])
+    with page.expect_download() as received:
+        page.locator('#cap-download-comparison').click()
     # A partial edit cannot be exported. Correcting it keeps the verified study.
     page.locator('#cap-trace').fill('0,,0')
     page.locator('#cap-run').click()
@@ -1236,6 +1238,42 @@ def compare_unchanged_requests(page):
     page.locator('#cap-open').set_input_files(revised.value.path())
     expect(differences.get_by_text('25.0%', exact=True)).to_have_count(2)
     expect(differences.get_by_text('100.0%', exact=True)).to_have_count(2)
+
+    # Keep this third study open while choosing either side of the received pair.
+    compare = page.locator('#cap-compare')
+    incoming = json.loads(Path(received.value.path()).read_bytes())
+    compare.set_input_files(received.value.path())
+    expect(page.locator('#cap-use-previous')).to_contain_text('1 stock, 10 min hold')
+    expect(page.locator('#cap-use-current')).to_contain_text('2 stock, 10 min hold')
+    original_size = page.viewport_size
+    for width in (320, 390):
+        page.set_viewport_size({'width': width, 'height': 850})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+    page.set_viewport_size(original_size)
+    page.locator('#cap-cancel-choice').click()
+    expect(differences.get_by_text('100.0%', exact=True)).to_have_count(2)
+    for key, util in [('previous', '100.0%'), ('current', '50.0%')]:
+        compare.set_input_files(received.value.path())
+        page.locator('#cap-use-' + key).click()
+        expect(differences.get_by_text(util, exact=True)).to_have_count(2)
+        expect(differences.get_by_text('25.0%', exact=True)).to_have_count(2)
+        with page.expect_download() as combined:
+            page.locator('#cap-download-comparison').click()
+        assert json.loads(Path(combined.value.path()).read_bytes()) == {**pair, 'previous': incoming[key]}
+
+    compare.set_input_files(received.value.path())
+    expect(page.locator('#cap-use-current')).to_be_visible()
+    page.locator('#cap-window').fill('8')
+    expect(page.locator('#cap-choice')).to_be_empty()
+    page.locator('#cap-run').click()
+    expect(differences).to_be_empty()
+    incoming['current']['units'] = 3
+    compare.set_input_files({'name': 'partial.json', 'mimeType': 'application/json',
+                             'buffer': json.dumps(incoming).encode()})
+    expect(page.locator('#cap-message')).to_contain_text('Saved results differ')
+    expect(page.locator('#cap-choice')).to_be_empty()
+    expect(page.locator('#cap-stock')).to_have_value('4')
+    page.locator('#cap-open').set_input_files(revised.value.path())
     page.locator('#cap-clear-comparison').click()
     expect(differences).to_be_empty()
 
@@ -1294,6 +1332,13 @@ def capacity_journey(page, base):
     pair = json.loads(raw)
     assert pair['previous'] == packet and pair['current']['window'] == 5
 
+    compare.set_input_files({**previous, 'name': 'delayed.json', 'buffer': raw})
+    expect(page.locator('#cap-message')).to_have_text('Checking saved study…')
+    compare.set_input_files(previous)
+    expect(differences).to_contain_text('2 of 3 requests changed')
+    page.evaluate('window.finishCapacityRead()')
+    expect(page.locator('#cap-choice')).to_be_empty()
+    expect(differences).to_contain_text('2 of 3 requests changed')
     page.reload()
     expect(differences).to_be_empty()
     picker = page.get_by_label('Open a saved study')
