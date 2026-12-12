@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-EGPtEx+O839vJVVArzzbYDsZY76TfeAiqh4Z6EWWT4k='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-G30Al34VEQG4ihP87tG/n8acd8mgidRW0hbXf0gSsGo='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5255,9 +5255,9 @@ const presets = {
   staggered:'0,60,30\n120,60,30\n240,60,30\n360,60,30',
   expiry:'0,1500,0\n15,80,1800\n30,70,30\n60,90,1500'
 };
-function table(headers, rows) {
+function table(headers, rows, label = headers[0] + ' comparison') {
   // Cell values come only from the bounded model: numbers and fixed enum labels.
-  return '<div class="res-table-wrap" tabindex="0" role="region" aria-label="'+headers[0]+' comparison"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+
+  return '<div class="res-table-wrap" tabindex="0" role="region" aria-label="'+label+'"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+
     rows.map(r=>'<tr>'+r.map(v=>'<td>'+(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
 function requestAudit(study) {
@@ -5382,7 +5382,7 @@ function mountCapacity(main) {
       previous.units+' stock, '+previous.window+' min hold. Current: '+currentStudy.units+' stock, '+currentStudy.window+' min hold.</p><p>'+summary+'</p>'+
       policyChanges(previous.direct, currentStudy.direct) + policyChanges(previous.fifo, currentStudy.fifo) +
       (details.length ? table(['Request','Policy','Saved outcome','Current outcome','Saved wait (min)','Current wait (min)',
-        'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details) : '')+
+        'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details, 'Saved and current request changes') : '')+
       '<button class="btn outline" type="button" id="cap-download-comparison">Download comparison JSON</button> '+
       '<button class="btn outline" type="button" id="cap-clear-comparison">Clear comparison</button></section>';
     by('download-comparison').onclick = () =>
