@@ -1,4 +1,4 @@
-import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, readCapacityStudy } from '../core/capacity.mjs';
+import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, readCapacityStudy, sameDemand } from '../core/capacity.mjs';
 
 const presets = {
   rush:'0,120,0\n0,60,180\n15,600,30\n90,120,180\n120,40,60',
@@ -68,6 +68,11 @@ export function mountCapacity(main) {
     revision++;
     try {
       const study = compareCapacity(trace.value, by('stock').valueAsNumber, by('window').valueAsNumber);
+      if (earlierStudy && !sameDemand(earlierStudy, study)) {
+        earlierStudy = null;
+        show(study, 'Requests changed. Comparison cleared. ');
+        return;
+      }
       show(study);
       if (earlierStudy) {
         showDifferences(earlierStudy, study, compareStudyOutcomes(earlierStudy, study), 'Comparison updated. ');
@@ -82,7 +87,7 @@ export function mountCapacity(main) {
     by('results').replaceChildren();
     by('differences').replaceChildren();
     by('message').textContent = earlierStudy
-      ? 'Settings changed. Compare policies to see the differences from the earlier study.'
+      ? 'Compare policies to refresh. Changing the requests or their order clears the comparison.'
       : 'Inputs changed. Compare again to refresh the results.';
   }
   by('preset').onchange = () => {
@@ -94,7 +99,7 @@ export function mountCapacity(main) {
     by('preset').value = Object.keys(presets).find(key => presets[key] === trace.value) || 'custom';
   }
   for (const control of [by('stock'), by('window')]) control.oninput = dirty;
-  trace.oninput = () => { earlierStudy = null; markPreset(); dirty(); };
+  trace.oninput = () => { markPreset(); dirty(); };
   function showDifferences(previous, currentStudy, { changes, changedRequests }, prefix = 'Saved study verified. ') {
     earlierStudy = previous;
     const summary = changedRequests+' of '+currentStudy.direct.rows.length+' requests changed.';

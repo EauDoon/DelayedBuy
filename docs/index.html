@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Rt06Pd6a9op8FnIh88BGypuNHvGNj5gQcizfSJU3WZI='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-+CwK6PVsRjNQaaqbH+4g+t3MW9Hycl7gquik/7ungY8='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5216,9 +5216,14 @@ function openCapacityFile(rawText) {
   return { previous, current, differences: compareStudyOutcomes(previous, current) };
 }
 
+// Compare parsed requests before scheduling sorts them by arrival.
+function sameDemand(previous, current) {
+  return sameValue(readDemand(previous.trace), readDemand(current.trace));
+}
+
 // Both studies are produced locally or replay-verified by readCapacityStudy.
 function compareStudyOutcomes(previous, current) {
-  if (!sameValue(readDemand(previous.trace), readDemand(current.trace))) {
+  if (!sameDemand(previous, current)) {
     throw new Error('Choose a study with the same requests in the same input order.');
   }
   const changes = [];
@@ -5236,10 +5241,10 @@ function compareStudyOutcomes(previous, current) {
   return { changes, changedRequests: ids.size };
 }
 
-return { readDemand, runCapacity, compareCapacity, capacityStudyByteLimit, readCapacityStudy, capacityComparisonFile, openCapacityFile, compareStudyOutcomes };
+return { readDemand, runCapacity, compareCapacity, capacityStudyByteLimit, readCapacityStudy, capacityComparisonFile, openCapacityFile, sameDemand, compareStudyOutcomes };
 })();
 const demoModule6 = (() => {
-const { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, readCapacityStudy } = demoModule5;
+const { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, readCapacityStudy, sameDemand } = demoModule5;
 
 const presets = {
   rush:'0,120,0\n0,60,180\n15,600,30\n90,120,180\n120,40,60',
@@ -5309,6 +5314,11 @@ function mountCapacity(main) {
     revision++;
     try {
       const study = compareCapacity(trace.value, by('stock').valueAsNumber, by('window').valueAsNumber);
+      if (earlierStudy && !sameDemand(earlierStudy, study)) {
+        earlierStudy = null;
+        show(study, 'Requests changed. Comparison cleared. ');
+        return;
+      }
       show(study);
       if (earlierStudy) {
         showDifferences(earlierStudy, study, compareStudyOutcomes(earlierStudy, study), 'Comparison updated. ');
@@ -5323,7 +5333,7 @@ function mountCapacity(main) {
     by('results').replaceChildren();
     by('differences').replaceChildren();
     by('message').textContent = earlierStudy
-      ? 'Settings changed. Compare policies to see the differences from the earlier study.'
+      ? 'Compare policies to refresh. Changing the requests or their order clears the comparison.'
       : 'Inputs changed. Compare again to refresh the results.';
   }
   by('preset').onchange = () => {
@@ -5335,7 +5345,7 @@ function mountCapacity(main) {
     by('preset').value = Object.keys(presets).find(key => presets[key] === trace.value) || 'custom';
   }
   for (const control of [by('stock'), by('window')]) control.oninput = dirty;
-  trace.oninput = () => { earlierStudy = null; markPreset(); dirty(); };
+  trace.oninput = () => { markPreset(); dirty(); };
   function showDifferences(previous, currentStudy, { changes, changedRequests }, prefix = 'Saved study verified. ') {
     earlierStudy = previous;
     const summary = changedRequests+' of '+currentStudy.direct.rows.length+' requests changed.';
