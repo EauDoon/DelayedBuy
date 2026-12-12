@@ -7,13 +7,19 @@ function integer(value, min, max, label) {
 }
 export function readDemand(text) {
   if (typeof text !== 'string' || text.length > 12000) throw Error('Trace must be at most 12,000 characters.');
-  const lines = text.trim().split(/\r?\n/);
-  if (!text.trim() || lines.length > 200) throw Error('Enter 1–200 request lines.');
+  const trimmed = text.trim();
+  const lines = trimmed.split(/\r?\n/);
+  if (!trimmed || lines.length > 200) throw Error('Enter 1–200 request lines.');
+  // Leading blank lines count in the editor, but never change saved request IDs.
+  const firstLine = text.slice(0, text.indexOf(trimmed)).split('\n').length;
   return lines.map((line, i) => {
+    const location = 'Line ' + (firstLine + i) + ': ';
     const parts = line.split(',').map(v => v.trim());
-    if (parts.length !== 3 || parts.some(v => !/^\d{1,6}$/.test(v))) throw Error('Line ' + (i+1) + ': expected arrival, visit delay and patience in whole minutes.');
+    if (parts.length !== 3 || parts.some(v => !/^\d{1,6}$/.test(v))) throw Error(location + 'expected arrival, visit delay and patience in whole minutes.');
     const [arrival, need, patience] = parts.map(Number);
-    integer(arrival,0,100800,'Arrival'); integer(need,1,10080,'Visit delay'); integer(patience,0,10080,'Patience');
+    integer(arrival,0,100800,location + 'Arrival');
+    integer(need,1,10080,location + 'Visit delay');
+    integer(patience,0,10080,location + 'Patience');
     return { id: i+1, arrival, need, patience };
   });
 }
