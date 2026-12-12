@@ -1377,6 +1377,12 @@ def check_request_locator(page):
     expect(review.locator('summary')).to_have_text('Review 2 mismatched request positions')
     review.locator('summary').press('Enter')
     expect(review.locator('tbody td')).to_have_text(['1', '1,1,1', '1,8,9', '2', '0,2,0', 'Missing'])
+    # Missing requests cannot be selected in the current trace.
+    mismatch = review.get_by_role('combobox', name='Mismatched request')
+    expect(mismatch.locator('option')).to_have_text(['Request 1 · line 1'])
+    review.get_by_role('button', name='Show in trace').press('Enter')
+    expect(trace).to_be_focused()
+    assert trace.evaluate('e => e.value.slice(e.selectionStart, e.selectionEnd)') == '1,8,9'
     saved_trace = review.get_by_label('Saved requests in input order')
     expect(saved_trace).to_have_value(source)
     expect(saved_trace).not_to_be_editable()
@@ -1427,6 +1433,10 @@ def check_request_locator(page):
     review.locator('summary').press('Enter')
     table = review.get_by_role('region', name='Mismatched request inputs in minutes')
     expect(table.locator('tbody tr')).to_have_count(200)
+    mismatch.select_option('200')
+    review.get_by_role('button', name='Show in trace').press('Enter')
+    expect(trace).to_be_focused()
+    assert trace.evaluate('e => e.value.slice(e.selectionStart, e.selectionEnd)') == '100601,10080,10080'
     viewport = page.viewport_size
     page.set_viewport_size({'width': 320, 'height': 850})
     expect(table.locator('tbody tr').last.locator('td')).to_have_text(['200', 'Missing', '100601,10080,10080'])
