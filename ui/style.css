@@ -633,6 +633,11 @@ footer p {
   max-width: 100%
 }
 
+@media screen {
+  #cap-choice .res-table-wrap { max-height: clamp(10rem, 45vh, 26rem) }
+  #cap-choice th { position: sticky; top: 0 }
+}
+
 .workspace {
   padding-block: 30px 60px;
   min-height: 66vh

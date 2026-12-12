@@ -1419,6 +1419,23 @@ def check_request_locator(page):
     assert trace.evaluate('e => e.value.slice(e.selectionStart, e.selectionEnd)') == '0,2,0'
     page.locator('#cap-clear-comparison').click()
     expect(changed).to_have_count(0)
+
+    # At the end of a long review the saved and current values still need labels.
+    trace.fill('\n'.join(f'{n},3,8' for n in range(200)))
+    page.locator('#cap-run').click()
+    page.locator('#cap-compare').set_input_files(saved.value.path())
+    review.locator('summary').press('Enter')
+    table = review.get_by_role('region', name='Mismatched request inputs in minutes')
+    expect(table.locator('tbody tr')).to_have_count(200)
+    table.evaluate("el => el.scrollIntoView({block: 'center'})")
+    table.press('End')
+    expect(table.locator('tbody tr').last).to_be_in_viewport()
+    for heading in ('Saved', 'Current'):
+        expect(table.get_by_role('columnheader', name=heading)).to_be_in_viewport()
+    table.press('Tab')
+    expect(saved_trace).to_be_focused()
+    expect(saved_trace).to_have_value(source)
+
     trace.fill(source)
     expect(audit).to_have_count(0)
     page.locator('#cap-run').click()
