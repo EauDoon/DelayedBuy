@@ -1200,6 +1200,37 @@ def reopen_capacity_study(page):
     expect(download).to_be_enabled()
 
 
+def compare_unchanged_requests(page):
+    # Identical returns at minute 5 use the same five unit-minutes of different stock.
+    page.locator('#cap-stock').fill('1')
+    page.locator('#cap-window').fill('10')
+    page.locator('#cap-trace').fill('0,5,0')
+    page.locator('#cap-run').click()
+    with page.expect_download() as saved:
+        page.locator('#cap-download').click()
+    page.locator('#cap-stock').fill('2')
+    page.locator('#cap-run').click()
+    page.locator('#cap-compare').set_input_files(saved.value.path())
+    differences = page.locator('#cap-differences')
+    expect(differences).to_contain_text('0 of 1 requests changed')
+    for policy in ('Reject when full', 'FIFO with patience'):
+        rows = differences.get_by_role('region', name=policy + ' comparison').locator('tbody tr')
+        expect(rows.nth(0).locator('td')).to_have_text(['Stock utilization', '100.0%', '50.0%'])
+        expect(rows.nth(1).locator('td')).to_have_text(['Occupied unit-minutes', '5', '5'])
+        expect(rows.nth(2).locator('td')).to_have_text(['Available unit-minutes', '5', '10'])
+    page.locator('#cap-stock').fill('4')
+    expect(differences).to_be_empty()
+    page.locator('#cap-run').click()
+    with page.expect_download() as revised:
+        page.locator('#cap-download-comparison').click()
+    page.reload()
+    page.locator('#cap-open').set_input_files(revised.value.path())
+    expect(differences.get_by_text('25.0%', exact=True)).to_have_count(2)
+    expect(differences.get_by_text('100.0%', exact=True)).to_have_count(2)
+    page.locator('#cap-clear-comparison').click()
+    expect(differences).to_be_empty()
+
+
 def capacity_journey(page, base):
     reopen_capacity_study(page)
     expect(page.locator('#cap-results')).to_contain_text('FIFO with patience')
@@ -1223,6 +1254,11 @@ def capacity_journey(page, base):
     expect(differences).to_contain_text('2 of 3 requests changed')
     changed_fifo = differences.get_by_role('row').filter(has=page.get_by_role('cell', name='FIFO', exact=True))
     expect(changed_fifo).to_have_count(2)
+    # The queued third request gets a unit. The same arrival is unserved without a queue.
+    for policy, allocated in [('Reject when full', '1'), ('FIFO with patience', '2')]:
+        summary = differences.get_by_role('region', name=policy + ' comparison')
+        expect(summary.get_by_role('row').filter(has_text='Allocated').first.locator('td')).to_have_text(
+            ['Allocated', allocated, allocated])
     assert [row.locator('td').nth(0).inner_text() for row in changed_fifo.all()] == ['1', '3']
     current_results = page.locator('#cap-results').inner_text()
     compare.set_input_files({'name': 'incomplete.json', 'mimeType': 'application/json', 'buffer': b'{}'})
@@ -1307,6 +1343,7 @@ def capacity_journey(page, base):
     page.locator('#cap-run').click()
     expect(differences).to_be_empty()
     expect(page.locator('#cap-download')).to_be_enabled()
+    compare_unchanged_requests(page)
     page.locator('#cap-trace').fill('0,,1')
     expect(compare).to_be_disabled()
     expect(differences).to_be_empty()
