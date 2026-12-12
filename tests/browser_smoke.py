@@ -1439,6 +1439,18 @@ def check_request_locator(page):
     table.press('Tab')
     expect(saved_trace).to_be_focused()
     expect(saved_trace).to_have_value(source)
+
+    # Selecting text alone can leave the previous request in view.
+    for number in (200, 1, 200):
+        audit.locator('select').select_option(str(number))
+        audit.get_by_role('button', name='Show in trace').press('Enter')
+        expect(trace).to_be_focused()
+        selected = trace.evaluate('e => e.value.slice(e.selectionStart, e.selectionEnd)')
+        assert selected == f'{100801-number},10080,10080'
+        if number == 1:
+            assert trace.evaluate('e => e.scrollTop === 0')
+        else:
+            assert trace.evaluate('e => e.scrollHeight - e.clientHeight - e.scrollTop <= 1')
     page.set_viewport_size(viewport)
 
     trace.fill(source)
