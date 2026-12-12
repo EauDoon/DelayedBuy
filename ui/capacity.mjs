@@ -5,9 +5,9 @@ const presets = {
   staggered:'0,60,30\n120,60,30\n240,60,30\n360,60,30',
   expiry:'0,1500,0\n15,80,1800\n30,70,30\n60,90,1500'
 };
-function table(headers, rows) {
+function table(headers, rows, label = headers[0] + ' comparison') {
   // Cell values come only from the bounded model: numbers and fixed enum labels.
-  return '<div class="res-table-wrap" tabindex="0" role="region" aria-label="'+headers[0]+' comparison"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+
+  return '<div class="res-table-wrap" tabindex="0" role="region" aria-label="'+label+'"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+
     rows.map(r=>'<tr>'+r.map(v=>'<td>'+(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
 function requestAudit(study) {
@@ -132,7 +132,7 @@ export function mountCapacity(main) {
       previous.units+' stock, '+previous.window+' min hold. Current: '+currentStudy.units+' stock, '+currentStudy.window+' min hold.</p><p>'+summary+'</p>'+
       policyChanges(previous.direct, currentStudy.direct) + policyChanges(previous.fifo, currentStudy.fifo) +
       (details.length ? table(['Request','Policy','Saved outcome','Current outcome','Saved wait (min)','Current wait (min)',
-        'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details) : '')+
+        'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details, 'Saved and current request changes') : '')+
       '<button class="btn outline" type="button" id="cap-download-comparison">Download comparison JSON</button> '+
       '<button class="btn outline" type="button" id="cap-clear-comparison">Clear comparison</button></section>';
     by('download-comparison').onclick = () =>
