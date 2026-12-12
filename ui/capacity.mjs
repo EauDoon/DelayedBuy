@@ -20,7 +20,12 @@ function requestAudit(study) {
   return table(['Request', 'Arrival', 'Policy', 'Outcome', 'Wait', 'Unit', 'Allocated at', 'Decision at'], rows);
 }
 function utilization(result) {
-  return result.utilization == null ? null : (100 * result.utilization).toFixed(1) + '%';
+  if (result.utilization == null) return null;
+  const percent = (100 * result.utilization).toFixed(1);
+  // Reserve the endpoints for genuinely empty or fully occupied stock.
+  if (percent === '0.0' && result.heldUnitMinutes > 0) return '&lt;0.1%';
+  if (percent === '100.0' && result.heldUnitMinutes < result.availableUnitMinutes) return '&gt;99.9%';
+  return percent + '%';
 }
 function policyChanges(saved, current) {
   const policy = saved.queue ? 'FIFO with patience' : 'Reject when full';
