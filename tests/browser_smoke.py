@@ -1360,10 +1360,42 @@ def check_small_mean_wait(page):
     page.locator('#cap-clear-comparison').click()
 
 
+def check_request_locator(page):
+    # Request 1 arrives second. Its line differs between the two editors.
+    trace = page.locator('#cap-trace')
+    source = '1,1,1\n0,2,0'
+    trace.fill(source)
+    page.locator('#cap-window').fill('10')
+    page.locator('#cap-stock').fill('1')
+    page.locator('#cap-run').click()
+    with page.expect_download() as saved:
+        page.locator('#cap-download').click()
+    trace.fill('\n \n' + source)
+    page.locator('#cap-stock').fill('2')
+    page.locator('#cap-run').click()
+    page.locator('#cap-compare').set_input_files(saved.value.path())
+    changed = page.locator('#cap-find-change')
+    expect(changed.locator('option')).to_have_text(['Request 1 · line 3'])
+    changed.get_by_role('button', name='Show in trace').press('Enter')
+    expect(trace).to_be_focused()
+    assert trace.evaluate('e => e.value.slice(e.selectionStart, e.selectionEnd)') == '1,1,1'
+    audit = page.locator('#cap-find-request')
+    audit.locator('select').select_option('2')
+    audit.get_by_role('button', name='Show in trace').click()
+    expect(trace).to_be_focused()
+    assert trace.evaluate('e => e.value.slice(e.selectionStart, e.selectionEnd)') == '0,2,0'
+    page.locator('#cap-clear-comparison').click()
+    expect(changed).to_have_count(0)
+    trace.fill(source)
+    expect(audit).to_have_count(0)
+    page.locator('#cap-run').click()
+
+
 def capacity_journey(page, base):
     reopen_capacity_study(page)
     check_partial_utilization(page)
     check_small_mean_wait(page)
+    check_request_locator(page)
     expect(page.locator('#cap-results')).to_contain_text('FIFO with patience')
     # Request 2 gets the released unit only with FIFO, leaving request 3
     # without a unit there even though it can return under the other policy.
