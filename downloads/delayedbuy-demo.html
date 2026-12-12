@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7WMaDS1rMlIPlITclnC8oHecFEbhiu6AJOlvUaDxNT8='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7jmm+e55aYUeDHtF/nSBjjg8aZCr5OAyOSiNMh1eIgs='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5418,12 +5418,16 @@ function mountCapacity(main) {
     input.value = '';
     if (!file) return;
     // Consecutive file choices are one replacement until a study is confirmed.
-    const prior = earlierStudy ?? pendingBaseline;
+    const interrupted = pendingBaseline;
+    const prior = earlierStudy ?? interrupted;
     const selected = invalidateChoice();
     if (input === compare) {
       pendingBaseline = prior;
       earlierStudy = null;
       by('differences').replaceChildren();
+    } else if (interrupted && packet) {
+      // Open ends the pending choice. Keep the verified pair until a replacement opens.
+      showDifferences(interrupted, packet, compareStudyOutcomes(interrupted, packet));
     }
     const current = () => selected === revision && input.isConnected;
     try {
