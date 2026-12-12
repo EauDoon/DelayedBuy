@@ -204,9 +204,12 @@ export function mountCapacity(main) {
     by('use-previous').focus();
   }
   function reviewRequests(saved, rows) {
+    // Wrap between fields without splitting a number or changing copied text.
+    const wrap = line => line.replaceAll(',', ',<wbr>');
+    const inputs = rows.map(([id, prior, current]) => [id, wrap(prior), wrap(current)]);
     by('choice').innerHTML = '<details><summary>Review ' + rows.length + ' mismatched request positions</summary>' +
       '<p>Positions follow input order. Adding or removing a line can shift later requests.</p>' +
-      table(['Request', 'Saved', 'Current'], rows, 'Mismatched request inputs in minutes') +
+      table(['Request', 'Saved', 'Current'], inputs, 'Mismatched request inputs in minutes') +
       '<p>To keep your stock and hold window, copy the saved requests into your trace. Run Compare policies and select the file again.</p>' +
       '<label for="cap-saved-requests">Saved requests in input order</label> ' +
       '<textarea id="cap-saved-requests" rows="4" cols="20" readonly></textarea></details>';
