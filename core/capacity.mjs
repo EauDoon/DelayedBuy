@@ -106,14 +106,32 @@ export function openCapacityFile(rawText) {
 }
 
 // Compare parsed requests before scheduling sorts them by arrival.
+function demandMismatch(previous, current) {
+  const saved = readDemand(previous.trace);
+  const open = readDemand(current.trace);
+  const fields = [['arrival', 'arrival'], ['need', 'visit delay'], ['patience', 'maximum queue wait']];
+  for (let i = 0; i < Math.max(saved.length, open.length); i++) {
+    if (!saved[i]) return 'Request ' + (i + 1) + ' is missing from the saved study.';
+    if (!open[i]) return 'Request ' + (i + 1) + ' is missing from the current study.';
+    for (const [key, label] of fields) {
+      if (saved[i][key] !== open[i][key]) {
+        return 'Request ' + (i + 1) + ' differs in ' + label +
+          ' (saved ' + saved[i][key] + ' min, current ' + open[i][key] + ' min).';
+      }
+    }
+  }
+  return '';
+}
+
 export function sameDemand(previous, current) {
-  return sameValue(readDemand(previous.trace), readDemand(current.trace));
+  return !demandMismatch(previous, current);
 }
 
 // Both studies are produced locally or replay-verified by readCapacityStudy.
 export function compareStudyOutcomes(previous, current) {
-  if (!sameDemand(previous, current)) {
-    throw new Error('Choose a study with the same requests in the same input order.');
+  const mismatch = demandMismatch(previous, current);
+  if (mismatch) {
+    throw new Error(mismatch + ' Choose a study with the same requests in the same input order.');
   }
   const changes = [];
   const ids = new Set();
