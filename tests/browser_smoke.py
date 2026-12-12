@@ -1421,12 +1421,16 @@ def check_request_locator(page):
     expect(changed).to_have_count(0)
 
     # At the end of a long review the saved and current values still need labels.
-    trace.fill('\n'.join(f'{n},3,8' for n in range(200)))
+    trace.fill('\n'.join(f'{100800-n},10080,10080' for n in range(200)))
     page.locator('#cap-run').click()
     page.locator('#cap-compare').set_input_files(saved.value.path())
     review.locator('summary').press('Enter')
     table = review.get_by_role('region', name='Mismatched request inputs in minutes')
     expect(table.locator('tbody tr')).to_have_count(200)
+    viewport = page.viewport_size
+    page.set_viewport_size({'width': 320, 'height': 850})
+    expect(table.locator('tbody tr').last.locator('td')).to_have_text(['200', 'Missing', '100601,10080,10080'])
+    assert table.evaluate('el => el.scrollWidth <= el.clientWidth')
     table.evaluate("el => el.scrollIntoView({block: 'center'})")
     table.press('End')
     expect(table.locator('tbody tr').last).to_be_in_viewport()
@@ -1435,6 +1439,7 @@ def check_request_locator(page):
     table.press('Tab')
     expect(saved_trace).to_be_focused()
     expect(saved_trace).to_have_value(source)
+    page.set_viewport_size(viewport)
 
     trace.fill(source)
     expect(audit).to_have_count(0)
