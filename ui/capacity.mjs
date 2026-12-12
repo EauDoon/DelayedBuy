@@ -206,7 +206,11 @@ export function mountCapacity(main) {
   }
   open.onchange = () => selectStudy(open);
   compare.onchange = () => selectStudy(compare);
-  by('run').onclick=draw;
+  by('run').onclick = () => {
+    // Rerunning the unchanged inputs ends the offer without accepting either study.
+    earlierStudy ??= pendingBaseline;
+    draw();
+  };
   by('download').onclick = () => {
     if (packet) downloadJson(packet, 'delayedbuy-capacity-study.json');
   };

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7jmm+e55aYUeDHtF/nSBjjg8aZCr5OAyOSiNMh1eIgs='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-s8c8rdTnDWN0Cj2kQ8FdPuyf3huGGtXtQzWjnFw8AZU='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5456,7 +5456,11 @@ function mountCapacity(main) {
   }
   open.onchange = () => selectStudy(open);
   compare.onchange = () => selectStudy(compare);
-  by('run').onclick=draw;
+  by('run').onclick = () => {
+    // Rerunning the unchanged inputs ends the offer without accepting either study.
+    earlierStudy ??= pendingBaseline;
+    draw();
+  };
   by('download').onclick = () => {
     if (packet) downloadJson(packet, 'delayedbuy-capacity-study.json');
   };
