@@ -1370,6 +1370,13 @@ def check_request_locator(page):
     page.locator('#cap-run').click()
     with page.expect_download() as saved:
         page.locator('#cap-download').click()
+    trace.fill('1,1,1')
+    page.locator('#cap-run').click()
+    page.locator('#cap-compare').set_input_files(saved.value.path())
+    expect(page.locator('#cap-message')).to_contain_text(
+        'Request 2 is missing from the current study. The saved input line is 0,2,0.')
+    expect(trace).to_have_value('1,1,1')
+    expect(page.locator('#cap-differences')).to_be_empty()
     trace.fill('\n \n1,1,4\n0,2,0')
     page.locator('#cap-run').click()
     page.locator('#cap-compare').set_input_files(saved.value.path())
