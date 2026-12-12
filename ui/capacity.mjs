@@ -203,6 +203,15 @@ export function mountCapacity(main) {
     });
     by('use-previous').focus();
   }
+  function reviewRequests(saved, rows) {
+    by('choice').innerHTML = '<details><summary>Review ' + rows.length + ' mismatched request positions</summary>' +
+      '<p>Positions follow input order. Adding or removing a line can shift later requests.</p>' +
+      table(['Request', 'Saved', 'Current'], rows, 'Mismatched request inputs in minutes') +
+      '<p>To keep your stock and hold window, copy the saved requests into your trace. Run Compare policies and select the file again.</p>' +
+      '<label for="cap-saved-requests">Saved requests in input order</label> ' +
+      '<textarea id="cap-saved-requests" rows="4" cols="20" readonly></textarea></details>';
+    by('saved-requests').value = saved.trace;
+  }
   async function selectStudy(input) {
     const file = input.files[0];
     input.value = '';
@@ -220,6 +229,7 @@ export function mountCapacity(main) {
       showDifferences(interrupted, packet, compareStudyOutcomes(interrupted, packet));
     }
     const current = () => selected === revision && input.isConnected;
+    let verifiedSource;
     try {
       if (file.size > capacityStudyByteLimit()) throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
       by('message').textContent = 'Checking saved study…';
@@ -227,6 +237,7 @@ export function mountCapacity(main) {
       if (!current()) return;
       const { current: study, previous, differences } = openCapacityFile(raw);
       if (input === compare) {
+        verifiedSource = previous ?? study;
         if (previous) offerStudies(previous, study, prior);
         else showDifferences(study, packet, compareStudyOutcomes(study, packet));
         return;
@@ -242,6 +253,11 @@ export function mountCapacity(main) {
       if (!current()) return;
       pendingBaseline = null;
       by('message').textContent = (input === compare ? 'Study could not be compared. ' : 'Study could not be opened. ') + error.message;
+      // Only compare a verified file with the open study. A rejected file can
+      // itself contain two incompatible studies.
+      if (verifiedSource && error.requestDifferences?.length > 1) {
+        reviewRequests(verifiedSource, error.requestDifferences);
+      }
     }
   }
   open.onchange = () => selectStudy(open);

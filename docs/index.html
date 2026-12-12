@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zjPrRZAuIdnhLitwlgxNFzPUtI+b2yOgtGAZT57Gm7E='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9VnR0PXN9/DOtNKnVjdOxlLzwvSu2zeDYwSCuM89SOg='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5231,20 +5231,27 @@ function demandMismatch(previous, current) {
   const saved = readDemand(previous.trace);
   const open = readDemand(current.trace);
   const fields = [['arrival', 'arrival'], ['need', 'visit delay'], ['patience', 'maximum queue wait']];
-  function savedLine(request) {
-    return ' The saved input line is ' + [request.arrival, request.need, request.patience].join(',') + '.';
-  }
+  const line = r => r ? [r.arrival, r.need, r.patience].join(',') : 'Missing';
+  const differences = [];
+  let message = '';
   for (let i = 0; i < Math.max(saved.length, open.length); i++) {
-    if (!saved[i]) return 'Request ' + (i + 1) + ' is missing from the saved study.';
-    if (!open[i]) return 'Request ' + (i + 1) + ' is missing from the current study.' + savedLine(saved[i]);
-    for (const [key, label] of fields) {
-      if (saved[i][key] !== open[i][key]) {
-        return 'Request ' + (i + 1) + ' differs in ' + label +
-          ' (saved ' + saved[i][key] + ' min, current ' + open[i][key] + ' min).' + savedLine(saved[i]);
-      }
+    const field = fields.find(([key]) => saved[i]?.[key] !== open[i]?.[key]);
+    if (!field) continue;
+    differences.push([i + 1, line(saved[i]), line(open[i])]);
+    if (message) continue;
+
+    // Keep the first discrepancy concise for the status announcement.
+    const request = 'Request ' + (i + 1);
+    if (!saved[i]) message = request + ' is missing from the saved study.';
+    else if (!open[i]) message = request + ' is missing from the current study.';
+    else {
+      const [key, label] = field;
+      message = request + ' differs in ' + label +
+        ' (saved ' + saved[i][key] + ' min, current ' + open[i][key] + ' min).';
     }
+    if (saved[i]) message += ' The saved input line is ' + line(saved[i]) + '.';
   }
-  return '';
+  return differences.length ? { message, differences } : null;
 }
 
 function sameDemand(previous, current) {
@@ -5255,7 +5262,9 @@ function sameDemand(previous, current) {
 function compareStudyOutcomes(previous, current) {
   const mismatch = demandMismatch(previous, current);
   if (mismatch) {
-    throw new Error(mismatch + ' Choose a study with the same requests in the same input order.');
+    const error = new Error(mismatch.message + ' Choose a study with the same requests in the same input order.');
+    error.requestDifferences = mismatch.differences;
+    throw error;
   }
   const changes = [];
   const ids = new Set();
@@ -5480,6 +5489,15 @@ function mountCapacity(main) {
     });
     by('use-previous').focus();
   }
+  function reviewRequests(saved, rows) {
+    by('choice').innerHTML = '<details><summary>Review ' + rows.length + ' mismatched request positions</summary>' +
+      '<p>Positions follow input order. Adding or removing a line can shift later requests.</p>' +
+      table(['Request', 'Saved', 'Current'], rows, 'Mismatched request inputs in minutes') +
+      '<p>To keep your stock and hold window, copy the saved requests into your trace. Run Compare policies and select the file again.</p>' +
+      '<label for="cap-saved-requests">Saved requests in input order</label> ' +
+      '<textarea id="cap-saved-requests" rows="4" cols="20" readonly></textarea></details>';
+    by('saved-requests').value = saved.trace;
+  }
   async function selectStudy(input) {
     const file = input.files[0];
     input.value = '';
@@ -5497,6 +5515,7 @@ function mountCapacity(main) {
       showDifferences(interrupted, packet, compareStudyOutcomes(interrupted, packet));
     }
     const current = () => selected === revision && input.isConnected;
+    let verifiedSource;
     try {
       if (file.size > capacityStudyByteLimit()) throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
       by('message').textContent = 'Checking saved study…';
@@ -5504,6 +5523,7 @@ function mountCapacity(main) {
       if (!current()) return;
       const { current: study, previous, differences } = openCapacityFile(raw);
       if (input === compare) {
+        verifiedSource = previous ?? study;
         if (previous) offerStudies(previous, study, prior);
         else showDifferences(study, packet, compareStudyOutcomes(study, packet));
         return;
@@ -5519,6 +5539,11 @@ function mountCapacity(main) {
       if (!current()) return;
       pendingBaseline = null;
       by('message').textContent = (input === compare ? 'Study could not be compared. ' : 'Study could not be opened. ') + error.message;
+      // Only compare a verified file with the open study. A rejected file can
+      // itself contain two incompatible studies.
+      if (verifiedSource && error.requestDifferences?.length > 1) {
+        reviewRequests(verifiedSource, error.requestDifferences);
+      }
     }
   }
   open.onchange = () => selectStudy(open);
