@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oewcoKXIwzMRZmYy+++OszfP4tcmQnNMjRA0ya8WLE8='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Rt06Pd6a9op8FnIh88BGypuNHvGNj5gQcizfSJU3WZI='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5251,6 +5251,22 @@ function table(headers, rows) {
   return '<div class="res-table-wrap" tabindex="0" role="region" aria-label="'+headers[0]+' comparison"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+
     rows.map(r=>'<tr>'+r.map(v=>'<td>'+(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
+function utilization(result) {
+  return result.utilization == null ? null : (100 * result.utilization).toFixed(1) + '%';
+}
+function policyChanges(saved, current) {
+  const policy = saved.queue ? 'FIFO with patience' : 'Reject when full';
+  return table([policy, 'Saved', 'Current'], [
+    ['Stock utilization', utilization(saved), utilization(current)],
+    ['Occupied unit-minutes', saved.heldUnitMinutes, current.heldUnitMinutes],
+    ['Available unit-minutes', saved.availableUnitMinutes, current.availableUnitMinutes],
+    ['Allocated', saved.accepted, current.accepted],
+    ['Return visits', saved.returns, current.returns],
+    ['Expired holds', saved.expiries, current.expiries],
+    ['Unserved', saved.timedOut + saved.turnedAway, current.timedOut + current.turnedAway],
+    ['Mean wait of allocated (min)', saved.meanAcceptedWait?.toFixed(1), current.meanAcceptedWait?.toFixed(1)],
+  ]);
+}
 function downloadJson(file, name) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2) + '\n'], {type: 'application/json'}));
   const link = document.createElement('a');
@@ -5282,7 +5298,7 @@ function mountCapacity(main) {
     by('download').disabled=false;
     const count = study.direct.rows.length;
     by('message').textContent = prefix + count + (count === 1 ? ' simulated request compared.' : ' simulated requests compared.');
-    const stats=r=>[r.queue?'FIFO with patience':'Reject when full',r.accepted,r.returns,r.expiries,r.timedOut+r.turnedAway,r.meanAcceptedWait?.toFixed(1),r.utilization==null?null:(100*r.utilization).toFixed(1)+'%'];
+    const stats=r=>[r.queue?'FIFO with patience':'Reject when full',r.accepted,r.returns,r.expiries,r.timedOut+r.turnedAway,r.meanAcceptedWait?.toFixed(1),utilization(r)];
     by('results').innerHTML='<section class="panel"><h2>Policy comparison</h2>'+table(['Policy','Allocated','Return visits','Expired holds','Unserved','Mean wait of allocated (min)','Stock utilization'],[stats(packet.direct),stats(packet.fifo)])+
     '<p>Utilization is occupied unit-minutes divided by stock × elapsed minutes from the first arrival to the last decision under that policy. Return visits are not purchases.</p></section>'+
     '<section class="panel"><h2>Hold-window sensitivity</h2>'+table(['FIFO window (min)','Allocated','Returns','Expired','Occupied unit-minutes'],packet.sensitivity.map(r=>[r.window,r.accepted,r.returns,r.expired,r.heldUnitMinutes]))+
@@ -5329,6 +5345,7 @@ function mountCapacity(main) {
     ]);
     by('differences').innerHTML = '<section class="panel"><h2>Saved and current study</h2><p>Saved: '+
       previous.units+' stock, '+previous.window+' min hold. Current: '+currentStudy.units+' stock, '+currentStudy.window+' min hold.</p><p>'+summary+'</p>'+
+      policyChanges(previous.direct, currentStudy.direct) + policyChanges(previous.fifo, currentStudy.fifo) +
       (details.length ? table(['Request','Policy','Saved outcome','Current outcome','Saved wait (min)','Current wait (min)',
         'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details) : '')+
       '<button class="btn outline" type="button" id="cap-download-comparison">Download comparison JSON</button> '+
