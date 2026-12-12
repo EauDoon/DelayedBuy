@@ -99,9 +99,14 @@ export function openCapacityFile(rawText) {
   return { previous, current, differences: compareStudyOutcomes(previous, current) };
 }
 
+// Compare parsed requests before scheduling sorts them by arrival.
+export function sameDemand(previous, current) {
+  return sameValue(readDemand(previous.trace), readDemand(current.trace));
+}
+
 // Both studies are produced locally or replay-verified by readCapacityStudy.
 export function compareStudyOutcomes(previous, current) {
-  if (!sameValue(readDemand(previous.trace), readDemand(current.trace))) {
+  if (!sameDemand(previous, current)) {
     throw new Error('Choose a study with the same requests in the same input order.');
   }
   const changes = [];
