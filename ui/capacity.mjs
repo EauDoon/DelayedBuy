@@ -222,13 +222,17 @@ export function mountCapacity(main) {
     // Wrap between fields without splitting a number or changing copied text.
     const wrap = line => line.replaceAll(',', ',<wbr>');
     const inputs = rows.map(([id, prior, current]) => [id, wrap(prior), wrap(current)]);
+    // A request missing from the current study has no line to select.
+    const available = rows.filter(([id]) => id <= packet.direct.rows.length).map(([id]) => ({ id }));
     by('choice').innerHTML = '<details><summary>Review ' + rows.length + ' mismatched request positions</summary>' +
       '<p>Positions follow input order. Adding or removing a line can shift later requests.</p>' +
+      (available.length ? '<p id="cap-find-mismatch"><label>Mismatched request <select></select></label> <button type="button" class="btn outline">Show in trace</button></p>' : '') +
       table(['Request', 'Saved', 'Current'], inputs, 'Mismatched request inputs in minutes') +
       '<p>To keep your stock and hold window, copy the saved requests into your trace. Run Compare policies and select the file again.</p>' +
       '<label for="cap-saved-requests">Saved requests in input order</label> ' +
       '<textarea id="cap-saved-requests" rows="4" cols="20" readonly></textarea></details>';
     by('saved-requests').value = saved.trace;
+    if (available.length) addRequestLocator(by('find-mismatch'), available);
   }
   async function selectStudy(input) {
     const file = input.files[0];
