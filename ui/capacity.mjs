@@ -10,6 +10,15 @@ function table(headers, rows) {
   return '<div class="res-table-wrap" tabindex="0" role="region" aria-label="'+headers[0]+' comparison"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+
     rows.map(r=>'<tr>'+r.map(v=>'<td>'+(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
+function requestAudit(study) {
+  const row = (policy, r) => [r.id, r.arrival, policy, r.status, r.wait, r.unit, r.start, r.decisionAt];
+  // Both simulations run the same trace in arrival and request order.
+  const rows = study.direct.rows.flatMap((direct, i) => [
+    row('No queue', direct),
+    row('FIFO', study.fifo.rows[i]),
+  ]);
+  return table(['Request', 'Arrival', 'Policy', 'Outcome', 'Wait', 'Unit', 'Allocated at', 'Decision at'], rows);
+}
 function utilization(result) {
   return result.utilization == null ? null : (100 * result.utilization).toFixed(1) + '%';
 }
@@ -62,7 +71,7 @@ export function mountCapacity(main) {
     by('results').innerHTML='<section class="panel"><h2>Policy comparison</h2>'+table(['Policy','Allocated','Return visits','Expired holds','Unserved','Mean wait of allocated (min)','Stock utilization'],[stats(packet.direct),stats(packet.fifo)])+
     '<p>Utilization is occupied unit-minutes divided by stock × elapsed minutes from the first arrival to the last decision under that policy. Return visits are not purchases.</p></section>'+
     '<section class="panel"><h2>Hold-window sensitivity</h2>'+table(['FIFO window (min)','Allocated','Returns','Expired','Occupied unit-minutes'],packet.sensitivity.map(r=>[r.window,r.accepted,r.returns,r.expired,r.heldUnitMinutes]))+
-    '</section><section class="panel"><h2>Request-by-request audit</h2>'+table(['Request','Arrival','No queue','FIFO outcome','FIFO wait','Unit','Allocated at','Decision at'],packet.fifo.rows.map((r,i)=>[r.id,r.arrival,packet.direct.rows[i].status,r.status,r.wait,r.unit,r.start,r.decisionAt]))+
+    '</section><section class="panel"><h2>Request-by-request audit</h2><p>Each request has one row per policy. Times are in minutes. A dash means no unit was allocated.</p>'+requestAudit(packet)+
     '<p>'+packet.rules+'</p></section>';
   }
   function invalidateChoice() {
