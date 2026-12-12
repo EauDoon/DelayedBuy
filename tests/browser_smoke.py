@@ -1263,6 +1263,16 @@ def compare_unchanged_requests(page):
         page.locator('#cap-download-comparison').click()
     assert Path(restored.value.path()).read_bytes() == Path(revised.value.path()).read_bytes()
 
+    # Rerunning unchanged inputs ends the offer and preserves the verified pair.
+    compare.set_input_files(received.value.path())
+    expect(page.locator('#cap-use-current')).to_contain_text('2 stock')
+    page.locator('#cap-run').click()
+    expect(page.locator('#cap-choice')).to_be_empty()
+    expect(differences.get_by_text('25.0%', exact=True)).to_have_count(2)
+    with page.expect_download() as rerun:
+        page.locator('#cap-download-comparison').click()
+    assert Path(rerun.value.path()).read_bytes() == Path(revised.value.path()).read_bytes()
+
     # Switching from Compare to Open abandons the offer. A rejected Open
     # must leave the last confirmed comparison available for download.
     compare.set_input_files(received.value.path())
@@ -1356,6 +1366,15 @@ def capacity_journey(page, base):
     raw = Path(download.value.path()).read_bytes()
     pair = json.loads(raw)
     assert pair['previous'] == packet and pair['current']['window'] == 5
+
+    compare.set_input_files({**previous, 'name': 'delayed.json', 'buffer': raw})
+    expect(page.locator('#cap-message')).to_have_text('Checking saved study…')
+    page.locator('#cap-run').click()
+    page.evaluate('window.finishCapacityRead()')
+    expect(page.locator('#cap-choice')).to_be_empty()
+    with page.expect_download() as rerun:
+        comparison_download.click()
+    assert Path(rerun.value.path()).read_bytes() == raw
 
     # A delayed first read must also leave Cancel bound to the original pair.
     compare.set_input_files({**previous, 'name': 'delayed.json', 'buffer': raw})
