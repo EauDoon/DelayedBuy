@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6t9orzlloOPqUcxihSpL1raQ/I+4ARGJRvea90Gn2xs='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uhhc41ctlVKPrRGOcGQr4Tzb/Qbvg6W/cNeSheBfy2A='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5227,14 +5227,32 @@ function openCapacityFile(rawText) {
 }
 
 // Compare parsed requests before scheduling sorts them by arrival.
+function demandMismatch(previous, current) {
+  const saved = readDemand(previous.trace);
+  const open = readDemand(current.trace);
+  const fields = [['arrival', 'arrival'], ['need', 'visit delay'], ['patience', 'maximum queue wait']];
+  for (let i = 0; i < Math.max(saved.length, open.length); i++) {
+    if (!saved[i]) return 'Request ' + (i + 1) + ' is missing from the saved study.';
+    if (!open[i]) return 'Request ' + (i + 1) + ' is missing from the current study.';
+    for (const [key, label] of fields) {
+      if (saved[i][key] !== open[i][key]) {
+        return 'Request ' + (i + 1) + ' differs in ' + label +
+          ' (saved ' + saved[i][key] + ' min, current ' + open[i][key] + ' min).';
+      }
+    }
+  }
+  return '';
+}
+
 function sameDemand(previous, current) {
-  return sameValue(readDemand(previous.trace), readDemand(current.trace));
+  return !demandMismatch(previous, current);
 }
 
 // Both studies are produced locally or replay-verified by readCapacityStudy.
 function compareStudyOutcomes(previous, current) {
-  if (!sameDemand(previous, current)) {
-    throw new Error('Choose a study with the same requests in the same input order.');
+  const mismatch = demandMismatch(previous, current);
+  if (mismatch) {
+    throw new Error(mismatch + ' Choose a study with the same requests in the same input order.');
   }
   const changes = [];
   const ids = new Set();
