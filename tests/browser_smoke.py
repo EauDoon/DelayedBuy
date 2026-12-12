@@ -1252,6 +1252,17 @@ def compare_unchanged_requests(page):
     page.set_viewport_size(original_size)
     page.locator('#cap-cancel-choice').click()
     expect(differences.get_by_text('100.0%', exact=True)).to_have_count(2)
+    # A second file replaces the first offer, not the comparison to restore.
+    compare.set_input_files(revised.value.path())
+    expect(page.locator('#cap-use-current')).to_contain_text('4 stock')
+    compare.set_input_files(received.value.path())
+    expect(page.locator('#cap-use-current')).to_contain_text('2 stock')
+    page.locator('#cap-cancel-choice').click()
+    expect(differences.get_by_text('25.0%', exact=True)).to_have_count(2)
+    with page.expect_download() as restored:
+        page.locator('#cap-download-comparison').click()
+    assert Path(restored.value.path()).read_bytes() == Path(revised.value.path()).read_bytes()
+
     for key, util in [('previous', '100.0%'), ('current', '50.0%')]:
         compare.set_input_files(received.value.path())
         page.locator('#cap-use-' + key).click()
@@ -1331,6 +1342,17 @@ def capacity_journey(page, base):
     raw = Path(download.value.path()).read_bytes()
     pair = json.loads(raw)
     assert pair['previous'] == packet and pair['current']['window'] == 5
+
+    # A delayed first read must also leave Cancel bound to the original pair.
+    compare.set_input_files({**previous, 'name': 'delayed.json', 'buffer': raw})
+    expect(page.locator('#cap-message')).to_have_text('Checking saved study…')
+    compare.set_input_files({**previous, 'buffer': raw})
+    page.locator('#cap-cancel-choice').click()
+    page.evaluate('window.finishCapacityRead()')
+    expect(differences).to_contain_text('2 of 3 requests changed')
+    with page.expect_download() as restored:
+        comparison_download.click()
+    assert Path(restored.value.path()).read_bytes() == raw
 
     compare.set_input_files({**previous, 'name': 'delayed.json', 'buffer': raw})
     expect(page.locator('#cap-message')).to_have_text('Checking saved study…')

@@ -48,6 +48,7 @@ export function mountCapacity(main) {
   const compare = by('compare');
   let packet;
   let earlierStudy;
+  let pendingBaseline;
   let revision = 0;
 
   function show(study, prefix = '') {
@@ -65,6 +66,7 @@ export function mountCapacity(main) {
     '<p>'+packet.rules+'</p></section>';
   }
   function invalidateChoice() {
+    pendingBaseline = null;
     by('choice').replaceChildren();
     return ++revision;
   }
@@ -105,6 +107,7 @@ export function mountCapacity(main) {
   for (const control of [by('stock'), by('window')]) control.oninput = dirty;
   trace.oninput = () => { markPreset(); dirty(); };
   function showDifferences(previous, currentStudy, { changes, changedRequests }, prefix = 'Saved study verified. ') {
+    pendingBaseline = null;
     earlierStudy = previous;
     const summary = changedRequests+' of '+currentStudy.direct.rows.length+' requests changed.';
     const details = changes.map(({ id, policy, before, after }) => [
@@ -164,9 +167,11 @@ export function mountCapacity(main) {
     const file = input.files[0];
     input.value = '';
     if (!file) return;
+    // Consecutive file choices are one replacement until a study is confirmed.
+    const prior = earlierStudy ?? pendingBaseline;
     const selected = invalidateChoice();
-    const prior = earlierStudy;
     if (input === compare) {
+      pendingBaseline = prior;
       earlierStudy = null;
       by('differences').replaceChildren();
     }
@@ -190,7 +195,9 @@ export function mountCapacity(main) {
       show(study, 'Saved study verified and opened. ');
       if (previous) showDifferences(previous, study, differences, 'Saved comparison verified and opened. ');
     } catch (error) {
-      if (current()) by('message').textContent = (input === compare ? 'Study could not be compared. ' : 'Study could not be opened. ') + error.message;
+      if (!current()) return;
+      pendingBaseline = null;
+      by('message').textContent = (input === compare ? 'Study could not be compared. ' : 'Study could not be opened. ') + error.message;
     }
   }
   open.onchange = () => selectStudy(open);
