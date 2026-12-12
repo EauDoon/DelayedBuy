@@ -110,13 +110,16 @@ function demandMismatch(previous, current) {
   const saved = readDemand(previous.trace);
   const open = readDemand(current.trace);
   const fields = [['arrival', 'arrival'], ['need', 'visit delay'], ['patience', 'maximum queue wait']];
+  function savedLine(request) {
+    return ' The saved input line is ' + [request.arrival, request.need, request.patience].join(',') + '.';
+  }
   for (let i = 0; i < Math.max(saved.length, open.length); i++) {
     if (!saved[i]) return 'Request ' + (i + 1) + ' is missing from the saved study.';
-    if (!open[i]) return 'Request ' + (i + 1) + ' is missing from the current study.';
+    if (!open[i]) return 'Request ' + (i + 1) + ' is missing from the current study.' + savedLine(saved[i]);
     for (const [key, label] of fields) {
       if (saved[i][key] !== open[i][key]) {
         return 'Request ' + (i + 1) + ' differs in ' + label +
-          ' (saved ' + saved[i][key] + ' min, current ' + open[i][key] + ' min).';
+          ' (saved ' + saved[i][key] + ' min, current ' + open[i][key] + ' min).' + savedLine(saved[i]);
       }
     }
   }

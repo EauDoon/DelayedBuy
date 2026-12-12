@@ -91,3 +91,21 @@ test('locate the first different request in input order and name the differing f
   assert.throws(() => compare('9,1,2'), /Request 2 is missing from the current study/);
   assert.throws(() => compare('9,1,2\n0,4,7\n1,2,3'), /Request 3 is missing from the saved study/);
 });
+
+test('recover a complete missing or changed request from the verified study in input order', () => {
+  const saved = capacity.compareCapacity('9,1,2\n000, 04, 007', 1, 10);
+  const compare = trace => capacity.compareStudyOutcomes(saved, capacity.compareCapacity(trace, 2, 10));
+  for (const trace of ['9,1,2', '9,1,2\n0,8,9']) {
+    assert.throws(() => compare(trace), error => {
+      const line = error.message.match(/The saved input line is (\d+,\d+,\d+)\./)?.[1];
+      assert.equal(line, '0,4,7');
+      assert.doesNotThrow(() => compare('9,1,2\n' + line));
+      return true;
+    });
+  }
+  assert.throws(() => compare('9,1,2\n0,4,7\n2,1,8'), error => {
+    assert.match(error.message, /Request 3 is missing from the saved study/);
+    assert.doesNotMatch(error.message, /saved input line/);
+    return true;
+  });
+});
