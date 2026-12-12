@@ -1316,6 +1316,30 @@ def compare_unchanged_requests(page):
 def capacity_journey(page, base):
     reopen_capacity_study(page)
     expect(page.locator('#cap-results')).to_contain_text('FIFO with patience')
+    # Request 2 gets the released unit only with FIFO, leaving request 3
+    # without a unit there even though it can return under the other policy.
+    page.locator('#cap-stock').fill('1')
+    page.locator('#cap-window').fill('30')
+    page.locator('#cap-trace').fill('0,10,0\n1,5,20\n11,5,0')
+    page.locator('#cap-run').click()
+    audit = page.locator('#cap-results').get_by_role('region', name='Request comparison')
+    expected = [
+        ['1', '0', 'No queue', 'return', '0', '1', '0', '10'],
+        ['1', '0', 'FIFO', 'return', '0', '1', '0', '10'],
+        ['2', '1', 'No queue', 'no stock', '0', '—', '—', '1'],
+        ['2', '1', 'FIFO', 'return', '9', '1', '10', '15'],
+        ['3', '11', 'No queue', 'return', '0', '1', '11', '16'],
+        ['3', '11', 'FIFO', 'wait expired', '0', '—', '—', '11'],
+    ]
+    expect(audit.locator('th')).to_have_text(
+        ['Request', 'Arrival', 'Policy', 'Outcome', 'Wait', 'Unit', 'Allocated at', 'Decision at'])
+    assert [tr.locator('td').all_text_contents() for tr in audit.locator('tbody tr').all()] == expected
+    with page.expect_download() as study:
+        page.locator('#cap-download').click()
+    page.locator('#cap-preset').select_option('rush')
+    page.locator('#cap-open').set_input_files(study.value.path())
+    expect(page.locator('#cap-window')).to_have_value('30')
+    assert [tr.locator('td').all_text_contents() for tr in audit.locator('tbody tr').all()] == expected
     page.locator('#cap-preset').select_option('expiry')
     page.locator('#cap-trace').fill('0,10,0\n1,1,3\n3,1,20')
     expect(page.locator('#cap-download')).to_be_disabled()
