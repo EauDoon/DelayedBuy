@@ -1,4 +1,4 @@
-import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, readCapacityStudy, sameDemand } from '../core/capacity.mjs';
+import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, sameDemand } from '../core/capacity.mjs';
 
 const presets = {
   rush:'0,120,0\n0,60,180\n15,600,30\n90,120,180\n120,40,60',
@@ -41,7 +41,7 @@ export function mountCapacity(main) {
   '<label for="cap-trace">One request per line: arrival, visit delay after allocation, maximum queue wait (all in minutes)</label><textarea id="cap-trace" rows="6" cols="32"></textarea>'+
   '<p><button class="btn orange" type="button" id="cap-run">Compare policies</button> <button class="btn outline" type="button" id="cap-download">Download study JSON</button></p>'+
   '<label for="cap-open">Open a saved study or comparison</label> <input id="cap-open" type="file" accept=".json,application/json" aria-describedby="cap-open-help"><p id="cap-open-help">A comparison restores both studies and their differences. Its file stays on this device.</p>'+
-  '<label for="cap-compare">Compare against a saved study</label> <input id="cap-compare" type="file" accept=".json,application/json" aria-describedby="cap-compare-help"><p id="cap-compare-help">Choose an earlier study with the same requests in the same order to see which outcomes changed.</p><p role="status" id="cap-message"></p></section><div id="cap-differences"></div><div id="cap-results"></div></div>';
+  '<label for="cap-compare">Compare against a saved study or comparison</label> <input id="cap-compare" type="file" accept=".json,application/json" aria-describedby="cap-compare-help"><p id="cap-compare-help">Use the same requests in the same order. For a comparison file, choose either study to compare with your open results.</p><p role="status" id="cap-message"></p><div id="cap-choice" role="group" aria-labelledby="cap-message"></div></section><div id="cap-differences"></div><div id="cap-results"></div></div>';
   const by=id=>main.querySelector('#cap-'+id);
   const trace=by('trace');trace.value=presets.rush;
   const open = by('open');
@@ -64,8 +64,12 @@ export function mountCapacity(main) {
     '</section><section class="panel"><h2>Request-by-request audit</h2>'+table(['Request','Arrival','No queue','FIFO outcome','FIFO wait','Unit','Allocated at','Decision at'],packet.fifo.rows.map((r,i)=>[r.id,r.arrival,packet.direct.rows[i].status,r.status,r.wait,r.unit,r.start,r.decisionAt]))+
     '<p>'+packet.rules+'</p></section>';
   }
+  function invalidateChoice() {
+    by('choice').replaceChildren();
+    return ++revision;
+  }
   function draw() {
-    revision++;
+    invalidateChoice();
     try {
       const study = compareCapacity(trace.value, by('stock').valueAsNumber, by('window').valueAsNumber);
       if (earlierStudy && !sameDemand(earlierStudy, study)) {
@@ -80,7 +84,7 @@ export function mountCapacity(main) {
     } catch(e) {dirty();by('message').textContent=e.message;}
   }
   function dirty() {
-    revision++;
+    invalidateChoice();
     packet = null;
     compare.disabled = true;
     by('download').disabled = true;
@@ -117,7 +121,7 @@ export function mountCapacity(main) {
     by('download-comparison').onclick = () =>
       downloadJson(capacityComparisonFile(previous, currentStudy), 'delayedbuy-capacity-comparison.json');
     by('clear-comparison').onclick = () => {
-      revision++;
+      invalidateChoice();
       earlierStudy = null;
       by('differences').replaceChildren();
       by('message').textContent = 'Comparison cleared. The current study is still open.';
@@ -125,11 +129,43 @@ export function mountCapacity(main) {
     };
     by('message').textContent = prefix + summary;
   }
+  function offerStudies(previous, current, prior) {
+    // Both studies were replayed together. Check the open demand before offering either.
+    const choices = [
+      ['use-previous', 'Saved', previous, compareStudyOutcomes(previous, packet)],
+      ['use-current', 'Current', current, compareStudyOutcomes(current, packet)]
+    ];
+    by('message').textContent = 'Both studies verified. Choose a study from the file to compare with your open results.';
+    function addButton(id, label, action) {
+      const button = document.createElement('button');
+      button.id = 'cap-' + id;
+      button.type = 'button';
+      button.className = 'btn outline';
+      button.textContent = label;
+      button.onclick = () => {
+        if (!button.isConnected) return;
+        invalidateChoice();
+        action();
+        compare.focus();
+      };
+      by('choice').append(button, ' ');
+    }
+    for (const [id, label, study, changes] of choices) {
+      addButton(id, label + ': ' + study.units + ' stock, ' + study.window + ' min hold',
+        () => showDifferences(study, packet, changes));
+    }
+    addButton('cancel-choice', 'Cancel', () => {
+      if (prior) showDifferences(prior, packet, compareStudyOutcomes(prior, packet), 'Previous comparison restored. ');
+      else by('message').textContent = 'Comparison cancelled. The current study is still open.';
+    });
+    by('use-previous').focus();
+  }
   async function selectStudy(input) {
-    const selected = ++revision;
     const file = input.files[0];
     input.value = '';
     if (!file) return;
+    const selected = invalidateChoice();
+    const prior = earlierStudy;
     if (input === compare) {
       earlierStudy = null;
       by('differences').replaceChildren();
@@ -140,12 +176,12 @@ export function mountCapacity(main) {
       by('message').textContent = 'Checking saved study…';
       const raw = await file.text();
       if (!current()) return;
+      const { current: study, previous, differences } = openCapacityFile(raw);
       if (input === compare) {
-        const previous = readCapacityStudy(raw);
-        showDifferences(previous, packet, compareStudyOutcomes(previous, packet));
+        if (previous) offerStudies(previous, study, prior);
+        else showDifferences(study, packet, compareStudyOutcomes(study, packet));
         return;
       }
-      const { current: study, previous, differences } = openCapacityFile(raw);
       earlierStudy = null;
       trace.value = study.trace;
       by('stock').value = study.units;
