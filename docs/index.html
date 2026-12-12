@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6BwkbIojWv6YKA3YQpDma+QtvN2vKAXfktssey4mUDE='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-l64hC3SffBZukdAHW0WkrF3WMEwm4pDHuWQcPMm3GTM='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5381,6 +5381,21 @@ function mountCapacity(main) {
       const start = lines.slice(0,index).reduce((offset,line) => offset+line.length+1, 0);
       trace.focus();
       trace.setSelectionRange(start, start + lines[index].length);
+      // Selection alone can leave the old line in view. Measure the prefix
+      // at the editor's text width so wrapped lines count at any zoom.
+      if (trace.scrollHeight > trace.clientHeight) {
+        const measure = trace.cloneNode(false);
+        measure.removeAttribute('id');
+        measure.rows = 1;
+        Object.assign(measure.style, {
+          position:'fixed', visibility:'hidden', overflow:'hidden',
+          border:'0', boxSizing:'border-box', width:trace.clientWidth + 'px'
+        });
+        measure.value = trace.value.slice(0, start) + '0';
+        trace.after(measure);
+        trace.scrollTop = measure.scrollHeight - trace.clientHeight / 2;
+        measure.remove();
+      }
     };
   }
 
