@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The Capacity lab retains the earlier study through unfinished trace edits and formatting changes. A rerun with different requests or a different order clears the comparison and explains why.
+
 The Capacity lab shows stock utilization and service totals for both studies side by side, even when every request has the same outcome.
 
 The Capacity lab keeps the earlier study when a planner reruns a saved comparison or revises stock and hold settings. The revised comparison can be downloaded for another planner.
