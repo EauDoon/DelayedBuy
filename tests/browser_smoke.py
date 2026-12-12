@@ -1313,8 +1313,33 @@ def compare_unchanged_requests(page):
     expect(differences).to_be_empty()
 
 
+def check_partial_utilization(page):
+    # Leave one of 5,001 unit-minutes free, then compare with actual full use.
+    page.locator('#cap-stock').fill('1')
+    page.locator('#cap-trace').fill('0,5000,0\n5000,1,0')
+    page.locator('#cap-window').fill('5001')
+    page.locator('#cap-run').click()
+    rates = page.locator('#cap-results table').first.locator('tbody tr td:last-child')
+    expect(rates).to_have_text(['100.0%', '100.0%'])
+    with page.expect_download() as full:
+        page.locator('#cap-download').click()
+    page.locator('#cap-window').fill('4999')
+    page.locator('#cap-run').click()
+    expect(rates).to_have_text(['>99.9%', '>99.9%'])
+    page.locator('#cap-compare').set_input_files(full.value.path())
+    rows = page.locator('#cap-differences tr').filter(has_text='Stock utilization')
+    expect(rows).to_have_count(2)
+    for row in rows.all():
+        expect(row.locator('td')).to_have_text(['Stock utilization', '100.0%', '>99.9%'])
+    page.locator('#cap-clear-comparison').click()
+    page.locator('#cap-trace').fill('0,1,0\n5000,1,0')
+    page.locator('#cap-run').click()
+    expect(rates).to_have_text(['<0.1%', '<0.1%'])
+
+
 def capacity_journey(page, base):
     reopen_capacity_study(page)
+    check_partial_utilization(page)
     expect(page.locator('#cap-results')).to_contain_text('FIFO with patience')
     # Request 2 gets the released unit only with FIFO, leaving request 3
     # without a unit there even though it can return under the other policy.
