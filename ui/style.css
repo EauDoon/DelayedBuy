@@ -636,6 +636,12 @@ footer p {
 @media screen {
   #cap-choice .res-table-wrap { max-height: clamp(10rem, 45vh, 26rem) }
   #cap-choice th { position: sticky; top: 0 }
+  #cap-choice td { white-space: normal }
+}
+
+@media screen and (max-width: 520px) {
+  #cap-choice th, #cap-choice td { padding-inline: 3px }
+  #cap-choice th { letter-spacing: normal }
 }
 
 .workspace {

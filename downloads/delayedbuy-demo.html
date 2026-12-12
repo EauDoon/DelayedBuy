@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9VnR0PXN9/DOtNKnVjdOxlLzwvSu2zeDYwSCuM89SOg='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6BwkbIojWv6YKA3YQpDma+QtvN2vKAXfktssey4mUDE='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -647,6 +647,12 @@ footer p {
 @media screen {
   #cap-choice .res-table-wrap { max-height: clamp(10rem, 45vh, 26rem) }
   #cap-choice th { position: sticky; top: 0 }
+  #cap-choice td { white-space: normal }
+}
+
+@media screen and (max-width: 520px) {
+  #cap-choice th, #cap-choice td { padding-inline: 3px }
+  #cap-choice th { letter-spacing: normal }
 }
 
 .workspace {
@@ -5495,9 +5501,12 @@ function mountCapacity(main) {
     by('use-previous').focus();
   }
   function reviewRequests(saved, rows) {
+    // Wrap between fields without splitting a number or changing copied text.
+    const wrap = line => line.replaceAll(',', ',<wbr>');
+    const inputs = rows.map(([id, prior, current]) => [id, wrap(prior), wrap(current)]);
     by('choice').innerHTML = '<details><summary>Review ' + rows.length + ' mismatched request positions</summary>' +
       '<p>Positions follow input order. Adding or removing a line can shift later requests.</p>' +
-      table(['Request', 'Saved', 'Current'], rows, 'Mismatched request inputs in minutes') +
+      table(['Request', 'Saved', 'Current'], inputs, 'Mismatched request inputs in minutes') +
       '<p>To keep your stock and hold window, copy the saved requests into your trace. Run Compare policies and select the file again.</p>' +
       '<label for="cap-saved-requests">Saved requests in input order</label> ' +
       '<textarea id="cap-saved-requests" rows="4" cols="20" readonly></textarea></details>';
