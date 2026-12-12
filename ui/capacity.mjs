@@ -27,6 +27,12 @@ function utilization(result) {
   if (percent === '100.0' && result.heldUnitMinutes < result.availableUnitMinutes) return '&gt;99.9%';
   return percent + '%';
 }
+function meanWait(result) {
+  const minutes = result.meanAcceptedWait;
+  if (minutes == null) return null;
+  const rounded = minutes.toFixed(1);
+  return minutes > 0 && rounded === '0.0' ? '&lt;0.1' : rounded;
+}
 function policyChanges(saved, current) {
   const policy = saved.queue ? 'FIFO with patience' : 'Reject when full';
   return table([policy, 'Saved', 'Current'], [
@@ -37,7 +43,7 @@ function policyChanges(saved, current) {
     ['Return visits', saved.returns, current.returns],
     ['Expired holds', saved.expiries, current.expiries],
     ['Unserved', saved.timedOut + saved.turnedAway, current.timedOut + current.turnedAway],
-    ['Mean wait of allocated (min)', saved.meanAcceptedWait?.toFixed(1), current.meanAcceptedWait?.toFixed(1)],
+    ['Mean wait of allocated (min)', meanWait(saved), meanWait(current)],
   ]);
 }
 function downloadJson(file, name) {
@@ -72,7 +78,7 @@ export function mountCapacity(main) {
     by('download').disabled=false;
     const count = study.direct.rows.length;
     by('message').textContent = prefix + count + (count === 1 ? ' simulated request compared.' : ' simulated requests compared.');
-    const stats=r=>[r.queue?'FIFO with patience':'Reject when full',r.accepted,r.returns,r.expiries,r.timedOut+r.turnedAway,r.meanAcceptedWait?.toFixed(1),utilization(r)];
+    const stats=r=>[r.queue?'FIFO with patience':'Reject when full',r.accepted,r.returns,r.expiries,r.timedOut+r.turnedAway,meanWait(r),utilization(r)];
     by('results').innerHTML='<section class="panel"><h2>Policy comparison</h2>'+table(['Policy','Allocated','Return visits','Expired holds','Unserved','Mean wait of allocated (min)','Stock utilization'],[stats(packet.direct),stats(packet.fifo)])+
     '<p>Utilization is occupied unit-minutes divided by stock × elapsed minutes from the first arrival to the last decision under that policy. Return visits are not purchases.</p></section>'+
     '<section class="panel"><h2>Hold-window sensitivity</h2>'+table(['FIFO window (min)','Allocated','Returns','Expired','Occupied unit-minutes'],packet.sensitivity.map(r=>[r.window,r.accepted,r.returns,r.expired,r.heldUnitMinutes]))+

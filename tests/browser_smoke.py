@@ -1340,9 +1340,30 @@ def check_partial_utilization(page):
     expect(rates).to_have_text(['<0.1%', '<0.1%'])
 
 
+def check_small_mean_wait(page):
+    # With one unit, just the second of 21 allocations waits a minute.
+    trace = ['0,2,0', '1,1,1'] + [f'{i},1,0' for i in range(3, 22)]
+    page.locator('#cap-stock').fill('2')
+    page.locator('#cap-window').fill('10')
+    page.locator('#cap-trace').fill('\n'.join(trace))
+    page.locator('#cap-run').click()
+    means = page.locator('#cap-results table').first.locator('tbody tr td:nth-child(6)')
+    expect(means).to_have_text(['0.0', '0.0'])
+    with page.expect_download() as immediate:
+        page.locator('#cap-download').click()
+    page.locator('#cap-stock').fill('1')
+    page.locator('#cap-run').click()
+    expect(means).to_have_text(['0.0', '<0.1'])
+    page.locator('#cap-compare').set_input_files(immediate.value.path())
+    rows = page.locator('#cap-differences tr').filter(has_text='Mean wait of allocated')
+    expect(rows.last.locator('td')).to_have_text(['Mean wait of allocated (min)', '0.0', '<0.1'])
+    page.locator('#cap-clear-comparison').click()
+
+
 def capacity_journey(page, base):
     reopen_capacity_study(page)
     check_partial_utilization(page)
+    check_small_mean_wait(page)
     expect(page.locator('#cap-results')).to_contain_text('FIFO with patience')
     # Request 2 gets the released unit only with FIFO, leaving request 3
     # without a unit there even though it can return under the other policy.
