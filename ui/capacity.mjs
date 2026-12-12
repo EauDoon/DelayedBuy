@@ -78,9 +78,12 @@ export function mountCapacity(main) {
     const first = lines.findIndex(line => line.trim());
     const ids = [...new Set(rows.map(row => row.id))].sort((a,b) => a-b);
     const select = target.querySelector('select');
-    for (const id of ids) select.add(new Option('Request '+id+' · line '+(first+id), id));
+    if (select) {
+      for (const id of ids) select.add(new Option('Request '+id+' · line '+(first+id), id));
+    }
     target.querySelector('button').onclick = () => {
-      const index = first + Number(select.value) - 1;
+      const id = select ? Number(select.value) : ids[0];
+      const index = first + id - 1;
       const start = lines.slice(0,index).reduce((offset,line) => offset+line.length+1, 0);
       trace.focus();
       trace.setSelectionRange(start, start + lines[index].length);
@@ -219,11 +222,17 @@ export function mountCapacity(main) {
     by('use-previous').focus();
   }
   function reviewRequests(saved, rows) {
+    // A request missing from the current study has no line to select.
+    const available = rows.filter(([id]) => id <= packet.direct.rows.length).map(([id]) => ({ id }));
+    if (rows.length === 1) {
+      if (!available.length) return;
+      by('choice').innerHTML = '<button type="button" class="btn outline">Show request ' + available[0].id + ' in trace</button>';
+      addRequestLocator(by('choice'), available);
+      return;
+    }
     // Wrap between fields without splitting a number or changing copied text.
     const wrap = line => line.replaceAll(',', ',<wbr>');
     const inputs = rows.map(([id, prior, current]) => [id, wrap(prior), wrap(current)]);
-    // A request missing from the current study has no line to select.
-    const available = rows.filter(([id]) => id <= packet.direct.rows.length).map(([id]) => ({ id }));
     by('choice').innerHTML = '<details><summary>Review ' + rows.length + ' mismatched request positions</summary>' +
       '<p>Positions follow input order. Adding or removing a line can shift later requests.</p>' +
       (available.length ? '<p id="cap-find-mismatch"><label>Mismatched request <select></select></label> <button type="button" class="btn outline">Show in trace</button></p>' : '') +
@@ -277,7 +286,7 @@ export function mountCapacity(main) {
       by('message').textContent = (input === compare ? 'Study could not be compared. ' : 'Study could not be opened. ') + error.message;
       // Only compare a verified file with the open study. A rejected file can
       // itself contain two incompatible studies.
-      if (verifiedSource && error.requestDifferences?.length > 1) {
+      if (verifiedSource && error.requestDifferences?.length) {
         reviewRequests(verifiedSource, error.requestDifferences);
       }
     }

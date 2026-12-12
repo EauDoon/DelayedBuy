@@ -1399,6 +1399,7 @@ def check_request_locator(page):
         'Request 2 is missing from the current study. The saved input line is 0,2,0.')
     expect(trace).to_have_value('1,1,1')
     expect(page.locator('#cap-differences')).to_be_empty()
+    expect(review.locator('button')).to_have_count(0)
     trace.fill('\n \n1,1,4\n0,2,0')
     page.locator('#cap-run').click()
     page.locator('#cap-compare').set_input_files(saved.value.path())
@@ -1406,6 +1407,10 @@ def check_request_locator(page):
         'Request 1 differs in maximum queue wait (saved 1 min, current 4 min).')
     expect(page.locator('#cap-differences')).to_be_empty()
     expect(page.locator('#cap-download')).to_be_enabled()
+    # Direct navigation must still work after only one mismatch remains.
+    review.get_by_role('button', name='Show request 1 in trace').press('Enter')
+    expect(trace).to_be_focused()
+    assert trace.evaluate('e => e.value.slice(e.selectionStart, e.selectionEnd)') == '1,1,4'
     page.locator('#cap-find-request button').click()
     assert trace.evaluate('e => e.value.slice(e.selectionStart, e.selectionEnd)') == '1,1,4'
     page.keyboard.insert_text('1,1,1')
