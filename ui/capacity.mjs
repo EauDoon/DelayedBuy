@@ -71,6 +71,22 @@ export function mountCapacity(main) {
   let pendingBaseline;
   let revision = 0;
 
+  function addRequestLocator(target, rows) {
+    // IDs follow input order. The audit follows arrival order, and the saved
+    // trace may have different leading whitespace from the current editor.
+    const lines = trace.value.split('\n');
+    const first = lines.findIndex(line => line.trim());
+    const ids = [...new Set(rows.map(row => row.id))].sort((a,b) => a-b);
+    const select = target.querySelector('select');
+    for (const id of ids) select.add(new Option('Request '+id+' · line '+(first+id), id));
+    target.querySelector('button').onclick = () => {
+      const index = first + Number(select.value) - 1;
+      const start = lines.slice(0,index).reduce((offset,line) => offset+line.length+1, 0);
+      trace.focus();
+      trace.setSelectionRange(start, start + lines[index].length);
+    };
+  }
+
   function show(study, prefix = '') {
     packet = study;
     compare.disabled = false;
@@ -82,8 +98,10 @@ export function mountCapacity(main) {
     by('results').innerHTML='<section class="panel"><h2>Policy comparison</h2>'+table(['Policy','Allocated','Return visits','Expired holds','Unserved','Mean wait of allocated (min)','Stock utilization'],[stats(packet.direct),stats(packet.fifo)])+
     '<p>Utilization is occupied unit-minutes divided by stock × elapsed minutes from the first arrival to the last decision under that policy. Return visits are not purchases.</p></section>'+
     '<section class="panel"><h2>Hold-window sensitivity</h2>'+table(['FIFO window (min)','Allocated','Returns','Expired','Occupied unit-minutes'],packet.sensitivity.map(r=>[r.window,r.accepted,r.returns,r.expired,r.heldUnitMinutes]))+
-    '</section><section class="panel"><h2>Request-by-request audit</h2><p>Each request has one row per policy. Times are in minutes. A dash means no unit was allocated.</p>'+requestAudit(packet)+
+    '</section><section class="panel"><h2>Request-by-request audit</h2><p>Each request has one row per policy. Times are in minutes. A dash means no unit was allocated.</p>'+
+    '<p id="cap-find-request"><label>Audit request <select></select></label> <button type="button" class="btn outline">Show in trace</button></p>'+requestAudit(packet)+
     '<p>'+packet.rules+'</p></section>';
+    addRequestLocator(by('find-request'), packet.direct.rows);
   }
   function invalidateChoice() {
     pendingBaseline = null;
@@ -137,10 +155,12 @@ export function mountCapacity(main) {
     by('differences').innerHTML = '<section class="panel"><h2>Saved and current study</h2><p>Saved: '+
       previous.units+' stock, '+previous.window+' min hold. Current: '+currentStudy.units+' stock, '+currentStudy.window+' min hold.</p><p>'+summary+'</p>'+
       policyChanges(previous.direct, currentStudy.direct) + policyChanges(previous.fifo, currentStudy.fifo) +
-      (details.length ? table(['Request','Policy','Saved outcome','Current outcome','Saved wait (min)','Current wait (min)',
+      (details.length ? '<p id="cap-find-change"><label>Changed request <select></select></label> <button type="button" class="btn outline">Show in trace</button></p>'+
+        table(['Request','Policy','Saved outcome','Current outcome','Saved wait (min)','Current wait (min)',
         'Saved unit','Current unit','Saved start (min)','Current start (min)','Saved decision (min)','Current decision (min)'], details, 'Saved and current request changes') : '')+
       '<button class="btn outline" type="button" id="cap-download-comparison">Download comparison JSON</button> '+
       '<button class="btn outline" type="button" id="cap-clear-comparison">Clear comparison</button></section>';
+    if (changes.length) addRequestLocator(by('find-change'), changes);
     by('download-comparison').onclick = () =>
       downloadJson(capacityComparisonFile(previous, currentStudy), 'delayedbuy-capacity-comparison.json');
     by('clear-comparison').onclick = () => {
