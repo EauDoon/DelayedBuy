@@ -80,3 +80,14 @@ test('a full pair of 200-request studies fits the existing file limit and reopen
   assert.ok(Buffer.byteLength(raw) < capacity.capacityStudyByteLimit());
   assert.deepEqual(capacity.openCapacityFile(raw).current, current);
 });
+
+test('locate the first different request in input order and name the differing field', () => {
+  const saved = capacity.compareCapacity('9,1,2\n0,4,7', 1, 10);
+  const compare = trace => capacity.compareStudyOutcomes(saved, capacity.compareCapacity(trace, 2, 10));
+  assert.doesNotThrow(() => compare('\n  09,01,02\n0,4,7\n'));
+  assert.throws(() => compare('8,5,2\n0,4,9'), /Request 1 differs in arrival \(saved 9 min, current 8 min\)/);
+  assert.throws(() => compare('9,1,2\n0,5,9'), /Request 2 differs in visit delay \(saved 4 min, current 5 min\)/);
+  assert.throws(() => compare('\n\n9,1,2\n0,4,9'), /Request 2 differs in maximum queue wait \(saved 7 min, current 9 min\)/);
+  assert.throws(() => compare('9,1,2'), /Request 2 is missing from the current study/);
+  assert.throws(() => compare('9,1,2\n0,4,7\n1,2,3'), /Request 3 is missing from the saved study/);
+});

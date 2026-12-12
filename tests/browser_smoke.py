@@ -1370,7 +1370,17 @@ def check_request_locator(page):
     page.locator('#cap-run').click()
     with page.expect_download() as saved:
         page.locator('#cap-download').click()
-    trace.fill('\n \n' + source)
+    trace.fill('\n \n1,1,4\n0,2,0')
+    page.locator('#cap-run').click()
+    page.locator('#cap-compare').set_input_files(saved.value.path())
+    expect(page.locator('#cap-message')).to_contain_text(
+        'Request 1 differs in maximum queue wait (saved 1 min, current 4 min).')
+    expect(page.locator('#cap-differences')).to_be_empty()
+    expect(page.locator('#cap-download')).to_be_enabled()
+    page.locator('#cap-find-request button').click()
+    assert trace.evaluate('e => e.value.slice(e.selectionStart, e.selectionEnd)') == '1,1,4'
+    page.keyboard.insert_text('1,1,1')
+    expect(trace).to_have_value('\n \n' + source)
     page.locator('#cap-stock').fill('2')
     page.locator('#cap-run').click()
     page.locator('#cap-compare').set_input_files(saved.value.path())
