@@ -84,6 +84,21 @@ export function mountCapacity(main) {
       const start = lines.slice(0,index).reduce((offset,line) => offset+line.length+1, 0);
       trace.focus();
       trace.setSelectionRange(start, start + lines[index].length);
+      // Selection alone can leave the old line in view. Measure the prefix
+      // at the editor's text width so wrapped lines count at any zoom.
+      if (trace.scrollHeight > trace.clientHeight) {
+        const measure = trace.cloneNode(false);
+        measure.removeAttribute('id');
+        measure.rows = 1;
+        Object.assign(measure.style, {
+          position:'fixed', visibility:'hidden', overflow:'hidden',
+          border:'0', boxSizing:'border-box', width:trace.clientWidth + 'px'
+        });
+        measure.value = trace.value.slice(0, start) + '0';
+        trace.after(measure);
+        trace.scrollTop = measure.scrollHeight - trace.clientHeight / 2;
+        measure.remove();
+      }
     };
   }
 
