@@ -168,12 +168,16 @@ export function mountCapacity(main) {
     input.value = '';
     if (!file) return;
     // Consecutive file choices are one replacement until a study is confirmed.
-    const prior = earlierStudy ?? pendingBaseline;
+    const interrupted = pendingBaseline;
+    const prior = earlierStudy ?? interrupted;
     const selected = invalidateChoice();
     if (input === compare) {
       pendingBaseline = prior;
       earlierStudy = null;
       by('differences').replaceChildren();
+    } else if (interrupted && packet) {
+      // Open ends the pending choice. Keep the verified pair until a replacement opens.
+      showDifferences(interrupted, packet, compareStudyOutcomes(interrupted, packet));
     }
     const current = () => selected === revision && input.isConnected;
     try {
