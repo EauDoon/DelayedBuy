@@ -1338,6 +1338,7 @@ def capacity_journey(page, base):
         page.locator('#cap-download').click()
     page.locator('#cap-preset').select_option('rush')
     page.locator('#cap-open').set_input_files(study.value.path())
+    expect(page.locator('#cap-message')).to_contain_text('Saved study verified and opened.')
     expect(page.locator('#cap-window')).to_have_value('30')
     assert [tr.locator('td').all_text_contents() for tr in audit.locator('tbody tr').all()] == expected
     page.locator('#cap-preset').select_option('expiry')
