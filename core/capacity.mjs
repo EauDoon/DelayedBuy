@@ -110,20 +110,27 @@ function demandMismatch(previous, current) {
   const saved = readDemand(previous.trace);
   const open = readDemand(current.trace);
   const fields = [['arrival', 'arrival'], ['need', 'visit delay'], ['patience', 'maximum queue wait']];
-  function savedLine(request) {
-    return ' The saved input line is ' + [request.arrival, request.need, request.patience].join(',') + '.';
-  }
+  const line = r => r ? [r.arrival, r.need, r.patience].join(',') : 'Missing';
+  const differences = [];
+  let message = '';
   for (let i = 0; i < Math.max(saved.length, open.length); i++) {
-    if (!saved[i]) return 'Request ' + (i + 1) + ' is missing from the saved study.';
-    if (!open[i]) return 'Request ' + (i + 1) + ' is missing from the current study.' + savedLine(saved[i]);
-    for (const [key, label] of fields) {
-      if (saved[i][key] !== open[i][key]) {
-        return 'Request ' + (i + 1) + ' differs in ' + label +
-          ' (saved ' + saved[i][key] + ' min, current ' + open[i][key] + ' min).' + savedLine(saved[i]);
-      }
+    const field = fields.find(([key]) => saved[i]?.[key] !== open[i]?.[key]);
+    if (!field) continue;
+    differences.push([i + 1, line(saved[i]), line(open[i])]);
+    if (message) continue;
+
+    // Keep the first discrepancy concise for the status announcement.
+    const request = 'Request ' + (i + 1);
+    if (!saved[i]) message = request + ' is missing from the saved study.';
+    else if (!open[i]) message = request + ' is missing from the current study.';
+    else {
+      const [key, label] = field;
+      message = request + ' differs in ' + label +
+        ' (saved ' + saved[i][key] + ' min, current ' + open[i][key] + ' min).';
     }
+    if (saved[i]) message += ' The saved input line is ' + line(saved[i]) + '.';
   }
-  return '';
+  return differences.length ? { message, differences } : null;
 }
 
 export function sameDemand(previous, current) {
@@ -134,7 +141,9 @@ export function sameDemand(previous, current) {
 export function compareStudyOutcomes(previous, current) {
   const mismatch = demandMismatch(previous, current);
   if (mismatch) {
-    throw new Error(mismatch + ' Choose a study with the same requests in the same input order.');
+    const error = new Error(mismatch.message + ' Choose a study with the same requests in the same input order.');
+    error.requestDifferences = mismatch.differences;
+    throw error;
   }
   const changes = [];
   const ids = new Set();

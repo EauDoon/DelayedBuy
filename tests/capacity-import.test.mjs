@@ -109,3 +109,17 @@ test('recover a complete missing or changed request from the verified study in i
     return true;
   });
 });
+
+test('review each mismatched position once in input order before correcting a trace', () => {
+  const saved = capacity.compareCapacity('9,1,2\n2,1,0\n0,4,7\n0,1,2', 1, 10);
+  const current = capacity.compareCapacity('\n9,3,8\n002,01,00\n0,5,7', 2, 10);
+  const check = (a, b, rows) => assert.throws(() => capacity.compareStudyOutcomes(a, b), error => {
+    assert.match(error.message, /Request 1 differs in visit delay/);
+    assert.deepEqual(error.requestDifferences, rows);
+    return true;
+  });
+  check(saved, current, [[1, '9,1,2', '9,3,8'], [3, '0,4,7', '0,5,7'], [4, '0,1,2', 'Missing']]);
+  check(current, saved, [[1, '9,3,8', '9,1,2'], [3, '0,5,7', '0,4,7'], [4, 'Missing', '0,1,2']]);
+  assert.equal(capacity.sameDemand(saved, current), false);
+  assert.equal(capacity.sameDemand(saved, {trace: '\n' + saved.trace + '\n'}), true);
+});
