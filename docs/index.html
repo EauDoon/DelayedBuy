@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oBgoKpZR77sl4SHcWxYZI/etZO/hNo4lSrNCtHq86qM='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-EGPtEx+O839vJVVArzzbYDsZY76TfeAiqh4Z6EWWT4k='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5270,7 +5270,12 @@ function requestAudit(study) {
   return table(['Request', 'Arrival', 'Policy', 'Outcome', 'Wait', 'Unit', 'Allocated at', 'Decision at'], rows);
 }
 function utilization(result) {
-  return result.utilization == null ? null : (100 * result.utilization).toFixed(1) + '%';
+  if (result.utilization == null) return null;
+  const percent = (100 * result.utilization).toFixed(1);
+  // Reserve the endpoints for genuinely empty or fully occupied stock.
+  if (percent === '0.0' && result.heldUnitMinutes > 0) return '&lt;0.1%';
+  if (percent === '100.0' && result.heldUnitMinutes < result.availableUnitMinutes) return '&gt;99.9%';
+  return percent + '%';
 }
 function policyChanges(saved, current) {
   const policy = saved.queue ? 'FIFO with patience' : 'Reject when full';
