@@ -1263,6 +1263,20 @@ def compare_unchanged_requests(page):
         page.locator('#cap-download-comparison').click()
     assert Path(restored.value.path()).read_bytes() == Path(revised.value.path()).read_bytes()
 
+    # Switching from Compare to Open abandons the offer. A rejected Open
+    # must leave the last confirmed comparison available for download.
+    compare.set_input_files(received.value.path())
+    expect(page.locator('#cap-use-current')).to_contain_text('2 stock')
+    page.locator('#cap-open').set_input_files({'name': 'incomplete.json', 'mimeType': 'application/json',
+                                              'buffer': b'{}'})
+    expect(page.locator('#cap-message')).to_contain_text('could not be opened')
+    expect(page.locator('#cap-choice')).to_be_empty()
+    expect(differences.get_by_text('100.0%', exact=True)).to_have_count(2)
+    expect(differences.get_by_text('25.0%', exact=True)).to_have_count(2)
+    with page.expect_download() as retained:
+        page.locator('#cap-download-comparison').click()
+    assert Path(retained.value.path()).read_bytes() == Path(revised.value.path()).read_bytes()
+
     for key, util in [('previous', '100.0%'), ('current', '50.0%')]:
         compare.set_input_files(received.value.path())
         page.locator('#cap-use-' + key).click()
