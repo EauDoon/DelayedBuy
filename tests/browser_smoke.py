@@ -1347,7 +1347,7 @@ def capacity_journey(page, base):
     page.locator('#cap-window').fill('30')
     page.locator('#cap-trace').fill('0,10,0\n1,5,20\n11,5,0')
     page.locator('#cap-run').click()
-    audit = page.locator('#cap-results').get_by_role('region', name='Request comparison')
+    audit = page.get_by_role('region', name='Request comparison', exact=True)
     expected = [
         ['1', '0', 'No queue', 'return', '0', '1', '0', '10'],
         ['1', '0', 'FIFO', 'return', '0', '1', '0', '10'],
@@ -1384,7 +1384,10 @@ def capacity_journey(page, base):
     compare.set_input_files(previous)
     differences = page.locator('#cap-differences')
     expect(differences).to_contain_text('2 of 3 requests changed')
-    changed_fifo = differences.get_by_role('row').filter(has=page.get_by_role('cell', name='FIFO', exact=True))
+    changes = page.get_by_role('region', name='Saved and current request changes', exact=True)
+    expect(audit).to_have_count(1)
+    expect(changes).to_have_count(1)
+    changed_fifo = changes.get_by_role('row').filter(has=page.get_by_role('cell', name='FIFO', exact=True))
     expect(changed_fifo).to_have_count(2)
     # The queued third request gets a unit. The same arrival is unserved without a queue.
     for policy, allocated in [('Reject when full', '1'), ('FIFO with patience', '2')]:
@@ -1488,10 +1491,16 @@ def capacity_journey(page, base):
     page.reload()
     picker.set_input_files({'name': 'revised.json', 'mimeType': 'application/json', 'buffer': revised_bytes})
     expect(differences).to_contain_text('3 of 3 requests changed')
+    expect(audit.locator('tbody tr')).to_have_count(6)
+    expect(changes.locator('thead')).to_contain_text('Saved outcome')
+    changes.focus()
+    expect(changes).to_be_focused()
     page.locator('#cap-window').fill('10')
     page.locator('#cap-run').click()
     expect(differences).to_contain_text('Saved: 1 stock, 10 min hold. Current: 2 stock, 10 min hold.')
     differences.get_by_role('button', name='Clear comparison').click()
+    expect(changes).to_have_count(0)
+    expect(audit).to_have_count(1)
     page.locator('#cap-run').click()
     expect(differences).to_be_empty()
     expect(page.locator('#cap-download')).to_be_enabled()
