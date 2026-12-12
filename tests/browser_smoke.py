@@ -1221,8 +1221,11 @@ def compare_unchanged_requests(page):
     with page.expect_download() as received:
         page.locator('#cap-download-comparison').click()
     # A partial edit cannot be exported. Correcting it keeps the verified study.
-    page.locator('#cap-trace').fill('0,,0')
+    pasted = '\n \n0,5,0\n1,,0'
+    page.locator('#cap-trace').fill(pasted)
     page.locator('#cap-run').click()
+    expect(page.locator('#cap-message')).to_contain_text('Line 4: expected')
+    expect(page.locator('#cap-trace')).to_have_value(pasted)
     expect(differences).to_be_empty()
     expect(page.locator('#cap-download')).to_be_disabled()
     page.locator('#cap-trace').fill('0, 5, 0\n')

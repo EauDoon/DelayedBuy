@@ -19,6 +19,16 @@ test('multiple units never overlap, unsorted traces retain stable IDs',()=>{
  for(const u of [1,2]) {let last=0;for(const r of p.fifo.rows.filter(r=>r.unit===u)){assert.ok(r.start>=last);last=r.end;}}
  assert.equal(p.fifo.accepted,2);assert.equal(p.sensitivity.length,3);
 });
+test('pasted demand reports physical lines while request IDs count only requests',()=>{
+ const prefix='\r\n  \r\n0,2,0\r\n';
+ for(const [row,problem] of [['1,,0','expected'],['100801,1,0','Arrival'],['1,0,0','Visit delay'],['1,2,10081','Patience']]){
+   assert.throws(()=>readDemand(prefix+row),new RegExp('^Error: Line 4: '+problem));
+ }
+ assert.throws(()=>readDemand('0,2,0\n\n1,1,3'),/Line 2: expected/);
+ assert.throws(()=>readDemand(' 0,1,10081'),/Line 1: Patience/);
+ assert.deepEqual(readDemand(prefix+'1,1,3\r\n'),readDemand('0,2,0\n1,1,3'));
+ assert.equal(readDemand('\n\n'+Array(200).fill('0,1,1').join('\n')+'\n').at(-1).id,200);
+});
 test('bounded parse, reject ambiguous/corrupt inputs and stale forecast conditions',()=>{
  for(const t of ['', '0,,2','1,-1,0','1,1,0.5','1,0,1','0,1,2,3',Array(201).fill('0,1,1').join('\n')]) assert.throws(()=>readDemand(t));
  assert.throws(()=>runCapacity('0,1,0',0,1,true));assert.throws(()=>runCapacity('0,1,0',1,2,'true'));
