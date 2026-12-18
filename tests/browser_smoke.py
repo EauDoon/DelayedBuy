@@ -1392,12 +1392,12 @@ def check_request_locator(page):
     expect(review).to_be_empty()
     expect(page.locator('#cap-compare')).to_be_disabled()
 
-    trace.fill('1,1,1')
+    trace.fill('1\t1\t1')
     page.locator('#cap-run').click()
     page.locator('#cap-compare').set_input_files(saved.value.path())
     expect(page.locator('#cap-message')).to_contain_text(
         'Request 2 is missing from the current study. The saved input line is 0,2,0.')
-    expect(trace).to_have_value('1,1,1')
+    expect(trace).to_have_value('1\t1\t1')
     expect(page.locator('#cap-differences')).to_be_empty()
     expect(review.get_by_role('button', name='Show request', exact=False)).to_have_count(0)
     page.locator('#cap-stock').fill('2')
@@ -1416,7 +1416,7 @@ def check_request_locator(page):
     assert pair['previous']['direct']['accepted'] == 1
     assert pair['current']['direct']['accepted'] == 2
     undo.press('Enter')
-    expect(trace).to_have_value('1,1,1')
+    expect(trace).to_have_value('1\t1\t1')
     expect(page.locator('#cap-differences')).to_be_empty()
     page.locator('#cap-compare').set_input_files(recovered.value.path())
     page.locator('#cap-use-current-trace').click()
@@ -1507,7 +1507,15 @@ def capacity_journey(page, base):
     # without a unit there even though it can return under the other policy.
     page.locator('#cap-stock').fill('1')
     page.locator('#cap-window').fill('30')
-    page.locator('#cap-trace').fill('0,10,0\n1,5,20\n11,5,0')
+    trace = page.locator('#cap-trace')
+    for malformed in ('0\t10\t0\t', '\t0\t10\t0', '0\t\t0'):
+        trace.fill(malformed)
+        page.locator('#cap-run').click()
+        expect(page.locator('#cap-message')).to_contain_text('Line 1:')
+        expect(page.locator('#cap-download')).to_be_disabled()
+        expect(page.locator('#cap-results')).to_be_empty()
+    pasted = '0\t10\t0\n1\t5\t20\n11\t5\t0'
+    trace.fill(pasted)
     page.locator('#cap-run').click()
     audit = page.get_by_role('region', name='Request comparison', exact=True)
     expected = [
@@ -1523,6 +1531,8 @@ def capacity_journey(page, base):
     assert [tr.locator('td').all_text_contents() for tr in audit.locator('tbody tr').all()] == expected
     with page.expect_download() as study:
         page.locator('#cap-download').click()
+    expect(trace).to_have_value(pasted)
+    assert json.loads(Path(study.value.path()).read_bytes())['trace'] == pasted.replace('\t', ',')
     page.locator('#cap-preset').select_option('rush')
     page.locator('#cap-open').set_input_files(study.value.path())
     expect(page.locator('#cap-message')).to_contain_text('Saved study verified and opened.')
