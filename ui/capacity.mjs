@@ -1,4 +1,4 @@
-import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, sameDemand } from '../core/capacity.mjs';
+import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, immediateStock, sameDemand } from '../core/capacity.mjs';
 
 const presets = {
   rush:'0,120,0\n0,60,180\n15,600,30\n90,120,180\n120,40,60',
@@ -134,15 +134,26 @@ export function mountCapacity(main) {
     by('download').disabled=false;
     const count = study.direct.rows.length;
     by('message').textContent = prefix + count + (count === 1 ? ' simulated request compared.' : ' simulated requests compared.');
+    const peak = immediateStock(study);
+    const replay = peak > 20 ? ' This exceeds the lab limit of 20 units.'
+      : peak === study.units ? ' This is the current stock.'
+      : ' <button type="button" class="btn outline" id="cap-use-peak">Run with minimum stock</button>';
     const stats=r=>[r.queue?'FIFO with patience':'Reject when full',r.accepted,r.returns,r.expiries,r.timedOut+r.turnedAway,meanWait(r),utilization(r)];
     by('results').innerHTML='<section class="panel"><h2>Policy comparison</h2>'+table(['Policy','Allocated','Return visits','Expired holds','Unserved','Mean wait of allocated (min)','Stock utilization'],[stats(packet.direct),stats(packet.fifo)])+
     '<p id="cap-impact">'+returnImpact(study)+'</p>'+
+    '<p id="cap-peak">Minimum stock to allocate every request on arrival: '+peak+(peak === 1 ? ' unit.' : ' units.')+' Holds can still expire.'+replay+'</p>'+
     '<p>Utilization is occupied unit-minutes divided by stock × elapsed minutes from the first arrival to the last decision under that policy. Return visits are not purchases.</p></section>'+
     '<section class="panel"><h2>Hold-window sensitivity</h2>'+table(['FIFO window (min)','Allocated','Returns','Expired','Occupied unit-minutes'],packet.sensitivity.map(r=>[r.window,r.accepted,r.returns,r.expired,r.heldUnitMinutes]))+
     '</section><section class="panel"><h2>Request-by-request audit</h2><p>Each request has one row per policy. Times are in minutes. A dash means no unit was allocated.</p>'+
     '<p id="cap-find-request"><label>Audit request <select></select></label> <button type="button" class="btn outline">Show in trace</button></p>'+requestAudit(packet)+
     '<p>'+packet.rules+'</p></section>';
     addRequestLocator(by('find-request'), packet.direct.rows);
+    const usePeak = by('use-peak');
+    if (usePeak) usePeak.onclick = () => {
+      by('stock').value = peak;
+      by('run').click();
+      by('stock').focus();
+    };
   }
   function invalidateChoice() {
     pendingBaseline = null;

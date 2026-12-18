@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compareCapacity,readDemand,runCapacity} from '../core/capacity.mjs';
+import {compareCapacity,immediateStock,readDemand,runCapacity} from '../core/capacity.mjs';
 import {createReservationState,reservationView} from '../core/reservation.mjs';
 test('ties release first, input order breaks arrival ties, FIFO patience is inclusive',()=>{
  const p=compareCapacity('0,2,0\n0,2,2\n2,2,0',1,10);
@@ -42,4 +42,13 @@ test('sensitivity bounded; per-request accounting and exact utilization reconcil
     assert.ok(r.heldUnitMinutes<=r.availableUnitMinutes);
    }
  }
+});
+
+test('minimum immediate stock covers each arrival, including releases at the deadline',()=>{
+ const trace='6,15,0\n0,6,0\n1,6,0\n2,4,0';
+ const units=immediateStock(compareCapacity(trace,1,10));
+ assert.equal(units,3);
+ assert.equal(runCapacity(trace,units,10,false).turnedAway,0);
+ assert.equal(runCapacity(trace,units-1,10,false).turnedAway,1);
+ assert.equal(immediateStock(compareCapacity('10,4,0\n0,15,0',2,10)),1);
 });
