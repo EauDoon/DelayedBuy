@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The merchant Journal opens earlier commands and postings in separate pages, including records restored from a full audit.
+
 The Capacity lab can replay mismatched saved requests with the open stock and hold settings in one step. Undo restores the previous trace before the next change.
 
 The Capacity lab retains the earlier study through unfinished trace edits and formatting changes. A rerun with different requests or a different order clears the comparison and explains why.
