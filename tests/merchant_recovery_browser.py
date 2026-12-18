@@ -1,4 +1,5 @@
 """Exercise portable recovery with separate shop profiles and actual audit downloads."""
+import json
 import os
 import re
 import shutil
@@ -122,6 +123,45 @@ def run(standalone, static_site, original=None):
         expect(page.locator("#sb-message")).to_contain_text(re.compile("different|diverg|conflict|match", re.I))
         assert audit(page) == peer_audit
         other.close()
+
+        # Recover a long audit into a fresh standalone shop. Each table
+        # must expose its whole history without changing the downloaded file.
+        reader = pw.chromium.launch_persistent_context(root / "history", **launch)
+        tab = reader.new_page()
+        tab.goto(base + "#sandbox")
+        packet = tab.evaluate("""async () => {
+          const {merchantState, merchantApply, merchantView} = await import('./core/merchant.mjs');
+          const {buildMerchantAudit} = await import('./core/recovery.mjs');
+          let journal = merchantState();
+          for (let i = 1; i <= 105; i++) journal = merchantApply(journal, {
+            type: 'stock', requestId: 'delivery-' + i, sku: 'MUG',
+            delta: i % 2 ? 1 : -1, reason: 'Cycle count'
+          });
+          return buildMerchantAudit({...merchantView(journal), journal});
+        }""")
+        tab.goto(url)
+        select_backup(tab, {'name': 'long.json', 'mimeType': 'application/json',
+                            'buffer': json.dumps(packet).encode()})
+        confirm(tab)
+        for name, label, count in [('commands', 'Sequence', 105), ('postings', 'Entry', 108)]:
+            table = tab.get_by_role('region', name=label + ' table', exact=True)
+            numbers = table.locator('tbody tr td:first-child')
+            observed = []
+            older = button(tab, 'Older ' + name)
+            newer = button(tab, 'Newer ' + name)
+            expect(newer).to_be_disabled()
+            for _ in range(3):
+                observed.extend(map(int, numbers.all_text_contents()))
+                if older.is_disabled():
+                    break
+                older.press('Enter')
+                expect(tab.locator('#sb-range-' + name)).to_be_focused()
+            assert observed == list(range(count, 0, -1))
+            expect(older).to_be_disabled()
+            newer.click()
+            assert newer.is_enabled() == (name == 'commands')
+        assert audit(tab) == packet
+        reader.close()
 
         # Validate the store lease even when both candidate journals share the
         # same prefix and a preview from the empty shop would otherwise look safe.
