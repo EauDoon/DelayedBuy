@@ -19,6 +19,19 @@ function table(headers, rows, label = headers[0] + ' comparison') {
   return '<div class="res-table-wrap" tabindex="0" role="region" aria-label="'+label+'"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+
     rows.map(r=>'<tr>'+r.map(v=>'<td>'+(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
+function returnImpact({direct, fifo}) {
+  const gained = [], lost = [];
+  direct.rows.forEach((row, i) => {
+    const without = row.status === 'return';
+    const queued = fifo.rows[i].status === 'return';
+    if (without !== queued) (queued ? gained : lost).push(row.id);
+  });
+  if (!gained.length && !lost.length) return 'The same requests return under both policies.';
+  const describe = ids => ids.length === 0 ? 'no returns'
+    : ids.length === 1 ? '1 return (request '+ids[0]+')'
+    : ids.length+' returns (requests '+ids.join(', ')+')';
+  return 'FIFO adds '+describe(gained)+' and loses '+describe(lost)+'.';
+}
 function requestAudit(study) {
   const row = (policy, r) => [r.id, r.arrival, policy, r.status, r.wait, r.unit, r.start, r.decisionAt];
   // Both simulations run the same trace in arrival and request order.
@@ -123,6 +136,7 @@ export function mountCapacity(main) {
     by('message').textContent = prefix + count + (count === 1 ? ' simulated request compared.' : ' simulated requests compared.');
     const stats=r=>[r.queue?'FIFO with patience':'Reject when full',r.accepted,r.returns,r.expiries,r.timedOut+r.turnedAway,meanWait(r),utilization(r)];
     by('results').innerHTML='<section class="panel"><h2>Policy comparison</h2>'+table(['Policy','Allocated','Return visits','Expired holds','Unserved','Mean wait of allocated (min)','Stock utilization'],[stats(packet.direct),stats(packet.fifo)])+
+    '<p id="cap-impact">'+returnImpact(study)+'</p>'+
     '<p>Utilization is occupied unit-minutes divided by stock × elapsed minutes from the first arrival to the last decision under that policy. Return visits are not purchases.</p></section>'+
     '<section class="panel"><h2>Hold-window sensitivity</h2>'+table(['FIFO window (min)','Allocated','Returns','Expired','Occupied unit-minutes'],packet.sensitivity.map(r=>[r.window,r.accepted,r.returns,r.expired,r.heldUnitMinutes]))+
     '</section><section class="panel"><h2>Request-by-request audit</h2><p>Each request has one row per policy. Times are in minutes. A dash means no unit was allocated.</p>'+

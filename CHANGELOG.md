@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Capacity lab lists the requests that gain or lose a return visit under FIFO, even when the totals tie.
+
 Paste three spreadsheet columns directly into the Capacity lab. Saved studies keep the comma format.
 
 The merchant Journal opens earlier commands and postings in separate pages, including records restored from a full audit.
