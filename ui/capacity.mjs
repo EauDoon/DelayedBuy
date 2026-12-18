@@ -221,6 +221,52 @@ export function mountCapacity(main) {
     });
     by('use-previous').focus();
   }
+  function offerTrace(saved, alternative) {
+    // Only replay-verified studies reach this point. Keep the current policy
+    // settings and let the planner choose the baseline in a comparison file.
+    const original = packet;
+    const choice = by('choice');
+    const note = document.createElement('p');
+    note.textContent = 'Replace the trace with the file’s requests and compare using your ' +
+      original.units + ' stock and ' + original.window + ' min hold. You can undo before your next change.';
+    choice.append(note);
+    function addReplay(study, id, label) {
+      const button = document.createElement('button');
+      button.id = 'cap-' + id;
+      button.type = 'button';
+      button.className = 'btn outline';
+      button.textContent = label + ' (' + study.units + ' stock, ' + study.window + ' min hold)';
+      button.onclick = () => {
+        if (!button.isConnected || packet !== original) return;
+        const revised = compareCapacity(study.trace, original.units, original.window);
+        const changes = compareStudyOutcomes(study, revised);
+        invalidateChoice();
+        trace.value = revised.trace;
+        markPreset();
+        show(revised);
+        showDifferences(study, revised, changes, 'Using requests from the file. ');
+        const undo = document.createElement('button');
+        undo.type = 'button';
+        undo.className = 'btn outline';
+        undo.id = 'cap-undo-trace';
+        undo.textContent = 'Undo trace replacement';
+        undo.onclick = () => {
+          if (!undo.isConnected) return;
+          invalidateChoice();
+          earlierStudy = null;
+          trace.value = original.trace;
+          markPreset();
+          show(original, 'Original trace restored. ');
+          trace.focus();
+        };
+        choice.append(undo);
+        undo.focus();
+      };
+      choice.append(button, ' ');
+    }
+    addReplay(saved, 'use-trace', alternative ? 'Use file requests and compare with Saved' : 'Use saved requests and compare');
+    if (alternative) addReplay(alternative, 'use-current-trace', 'Use file requests and compare with Current');
+  }
   function reviewRequests(saved, rows) {
     // A request missing from the current study has no line to select.
     const available = rows.filter(([id]) => id <= packet.direct.rows.length).map(([id]) => ({ id }));
@@ -237,7 +283,6 @@ export function mountCapacity(main) {
       '<p>Positions follow input order. Adding or removing a line can shift later requests.</p>' +
       (available.length ? '<p id="cap-find-mismatch"><label>Mismatched request <select></select></label> <button type="button" class="btn outline">Show in trace</button></p>' : '') +
       table(['Request', 'Saved', 'Current'], inputs, 'Mismatched request inputs in minutes') +
-      '<p>To keep your stock and hold window, copy the saved requests into your trace. Run Compare policies and select the file again.</p>' +
       '<label for="cap-saved-requests">Saved requests in input order</label> ' +
       '<textarea id="cap-saved-requests" rows="4" cols="20" readonly></textarea></details>';
     by('saved-requests').value = saved.trace;
@@ -260,15 +305,15 @@ export function mountCapacity(main) {
       showDifferences(interrupted, packet, compareStudyOutcomes(interrupted, packet));
     }
     const current = () => selected === revision && input.isConnected;
-    let verifiedSource;
+    let verifiedFile;
     try {
       if (file.size > capacityStudyByteLimit()) throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
       by('message').textContent = 'Checking saved study…';
       const raw = await file.text();
       if (!current()) return;
-      const { current: study, previous, differences } = openCapacityFile(raw);
+      verifiedFile = openCapacityFile(raw);
+      const { current: study, previous, differences } = verifiedFile;
       if (input === compare) {
-        verifiedSource = previous ?? study;
         if (previous) offerStudies(previous, study, prior);
         else showDifferences(study, packet, compareStudyOutcomes(study, packet));
         return;
@@ -286,8 +331,10 @@ export function mountCapacity(main) {
       by('message').textContent = (input === compare ? 'Study could not be compared. ' : 'Study could not be opened. ') + error.message;
       // Only compare a verified file with the open study. A rejected file can
       // itself contain two incompatible studies.
-      if (verifiedSource && error.requestDifferences?.length) {
-        reviewRequests(verifiedSource, error.requestDifferences);
+      if (input === compare && verifiedFile && error.requestDifferences?.length) {
+        const { previous, current } = verifiedFile;
+        reviewRequests(previous ?? current, error.requestDifferences);
+        offerTrace(previous ?? current, previous && current);
       }
     }
   }
