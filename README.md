@@ -30,6 +30,8 @@ Open [the local shop](http://127.0.0.1:4173/#sandbox). Merchant writes need Inde
 
 The shopper can complete a reservation from the end of cooling until 24 hours later; at the deadline, expiry wins. The clock moves only when an operator advances it. The journal reconciles funded = held + paid + refunded.
 
+In **Journal**, use **Older commands** or **Older postings** to inspect earlier activity. Each table moves independently. **Newer** returns toward the latest records. Reopening Journal shows the newest 50 commands and 100 postings. The JSON download always includes the entire history.
+
 ### Recover a shop from an audit
 
 In a fresh profile, open **Journal → Recover a journal** and select a known audit file. Review the proposed balances before **Confirm restore**. A later backup can extend a matching history; an older or divergent one cannot replace local decisions. Validation proves consistency, not the author’s identity.
