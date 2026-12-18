@@ -52,6 +52,19 @@ export function runCapacity(trace, units, window, queue) {
     heldUnitMinutes:held, availableUnitMinutes:possible, utilization:possible ? held/possible : null,
     meanAcceptedWait:returns+expiries ? waited/(returns+expiries) : null };
 }
+// Every request must occupy a unit from arrival until return or expiry.
+// Release before admitting at the same minute, regardless of policy.
+export function immediateStock({direct, window}) {
+  const events = direct.rows.flatMap(({arrival, need}) =>
+    [[arrival, 1], [arrival + Math.min(need, window), -1]]);
+  let active = 0, peak = 0;
+  for (const [, change] of events.sort(([a,x], [b,y]) => a-b || x-y)) {
+    active += change;
+    peak = Math.max(peak, active);
+  }
+  return peak;
+}
+
 export function compareCapacity(trace, units, window) {
   const direct = runCapacity(trace,units,window,false), fifo = runCapacity(trace,units,window,true);
   const windows = [...new Set([Math.max(1,Math.floor(window/2)),window,Math.min(10080,window*2)])].sort((a,b)=>a-b);

@@ -60,6 +60,8 @@ In the [local demo](http://127.0.0.1:4173/), switch between the SGD card and USD
 
 **Report** compares 64 modeled card-funded scenarios and a separate fixed card-versus-wallet example. **Capacity lab** compares FIFO queueing with rejecting arrivals when stock is allocated. Change the trace or hold window, then export or reopen the study; it does not affect the shop. Neither model estimates actual conversion or offers an investment return.
 
+Choose **Run with minimum stock** to replay the trace with enough units to allocate every request on arrival. This counts overlapping holds until return or expiry. A unit freed at the arrival minute is available immediately. If more than 20 units are needed, the lab shows the count without offering a run.
+
 In **Policy comparison**, check which requests gain or lose a return visit with FIFO. The totals can be identical even when different requests get the unit. Use the request numbers in the audit to check the wait and allocation times.
 
 In **Capacity lab**, enter one request per line or paste three spreadsheet columns without a header. Use whole minutes for arrival, visit delay after allocation and maximum queue wait, in that order. Separate values with commas or tabs. The editor keeps your pasted rows, while downloaded studies use commas so earlier versions can reopen them.
