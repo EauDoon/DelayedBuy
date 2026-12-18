@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The Capacity lab can replay mismatched saved requests with the open stock and hold settings in one step. Undo restores the previous trace before the next change.
+
 The Capacity lab retains the earlier study through unfinished trace edits and formatting changes. A rerun with different requests or a different order clears the comparison and explains why.
 
 The Capacity lab shows stock utilization and service totals for both studies side by side, even when every request has the same outcome.
