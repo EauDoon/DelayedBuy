@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Paste three spreadsheet columns directly into the Capacity lab. Saved studies keep the comma format.
+
 The merchant Journal opens earlier commands and postings in separate pages, including records restored from a full audit.
 
 The Capacity lab can replay mismatched saved requests with the open stock and hold settings in one step. Undo restores the previous trace before the next change.

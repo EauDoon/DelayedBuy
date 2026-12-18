@@ -5,6 +5,15 @@ const presets = {
   staggered:'0,60,30\n120,60,30\n240,60,30\n360,60,30',
   expiry:'0,1500,0\n15,80,1800\n30,70,30\n60,90,1500'
 };
+// Keep pasted cells in the editor, but save the comma format older studies use.
+// Preserve tabs used as whitespace around comma-separated values.
+function studyTrace(value) {
+  if (value.length > 12000 || !value.includes('\t')) return value;
+  return value.split('\n').map(line =>
+    line.includes(',') || !line.trim() ? line : line.replaceAll('\t', ',')
+  ).join('\n');
+}
+
 function table(headers, rows, label = headers[0] + ' comparison') {
   // Cell values come only from the bounded model: numbers and fixed enum labels.
   return '<div class="res-table-wrap" tabindex="0" role="region" aria-label="'+label+'"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+
@@ -58,7 +67,7 @@ export function mountCapacity(main) {
   main.innerHTML = '<div class="frame workspace"><a class="backlink" href="#reservation">← 24-hour rehearsal</a><div class="kicker">Offline / Planning lab</div><h1>Plan stock for a pause.</h1><p class="intro">What changes when shoppers may wait for a unit? Replay a fictional arrival trace under two allocation policies. No checkout, inventory change or sales forecast.</p>'+
   '<section class="panel"><h2>Design a rehearsal</h2><label>Demand preset <select id="cap-preset"><option value="rush">Morning rush</option><option value="staggered">Staggered visits</option><option value="expiry">Expiry pressure</option><option value="custom" disabled>Custom trace</option></select></label>'+
   '<p><label>Stock units <input id="cap-stock" type="number" min="1" max="20" value="1"></label> <label>Hold window (minutes) <input id="cap-window" type="number" min="1" max="10080" value="1440"></label></p>'+
-  '<label for="cap-trace">One request per line: arrival, visit delay after allocation, maximum queue wait (all in minutes)</label><textarea id="cap-trace" rows="6" cols="32"></textarea>'+
+  '<label for="cap-trace">One request per line: arrival, visit delay after allocation, maximum queue wait (all in minutes)</label><textarea id="cap-trace" rows="6" cols="32" aria-describedby="cap-trace-help"></textarea><p id="cap-trace-help">Enter comma-separated values or paste three spreadsheet columns without a header. Saved studies use commas.</p>'+
   '<p><button class="btn orange" type="button" id="cap-run">Compare policies</button> <button class="btn outline" type="button" id="cap-download">Download study JSON</button></p>'+
   '<label for="cap-open">Open a saved study or comparison</label> <input id="cap-open" type="file" accept=".json,application/json" aria-describedby="cap-open-help"><p id="cap-open-help">A comparison restores both studies and their differences. Its file stays on this device.</p>'+
   '<label for="cap-compare">Compare against a saved study or comparison</label> <input id="cap-compare" type="file" accept=".json,application/json" aria-describedby="cap-compare-help"><p id="cap-compare-help">Use the same requests in the same order. For a comparison file, choose either study to compare with your open results.</p><p role="status" id="cap-message"></p><div id="cap-choice" role="group" aria-labelledby="cap-message"></div></section><div id="cap-differences"></div><div id="cap-results"></div></div>';
@@ -129,7 +138,7 @@ export function mountCapacity(main) {
   function draw() {
     invalidateChoice();
     try {
-      const study = compareCapacity(trace.value, by('stock').valueAsNumber, by('window').valueAsNumber);
+      const study = compareCapacity(studyTrace(trace.value), by('stock').valueAsNumber, by('window').valueAsNumber);
       if (earlierStudy && !sameDemand(earlierStudy, study)) {
         earlierStudy = null;
         show(study, 'Requests changed. Comparison cleared. ');
@@ -225,6 +234,7 @@ export function mountCapacity(main) {
     // Only replay-verified studies reach this point. Keep the current policy
     // settings and let the planner choose the baseline in a comparison file.
     const original = packet;
+    const originalInput = trace.value;
     const choice = by('choice');
     const note = document.createElement('p');
     note.textContent = 'Replace the trace with the file’s requests and compare using your ' +
@@ -254,7 +264,7 @@ export function mountCapacity(main) {
           if (!undo.isConnected) return;
           invalidateChoice();
           earlierStudy = null;
-          trace.value = original.trace;
+          trace.value = originalInput;
           markPreset();
           show(original, 'Original trace restored. ');
           trace.focus();
