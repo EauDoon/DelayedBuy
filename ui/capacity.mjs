@@ -147,11 +147,24 @@ export function mountCapacity(main) {
         (queued.units === study.units ? ' This is the current stock.'
           : queued.units === peak ? ' Same as immediate allocation.'
           : ' <button type="button" class="btn outline" id="cap-use-fifo">Run with FIFO minimum</button>');
+    // A visit on the deadline expires. Once all visits fit, longer holds
+    // cannot change occupancy, so the FIFO minimum also minimizes stock.
+    const returnWindow = Math.max(...study.direct.rows.map(r => r.need)) + 1;
+    const returns = returnWindow > 10080 ? null : study.window >= returnWindow
+      ? queued : fifoStock({trace: study.trace, window: returnWindow});
+    const returnPlan = returnWindow > 10080
+      ? 'A visit after 10,080 minutes needs a hold of 10,081 minutes. That exceeds the lab limit.'
+      : !returns ? 'Serving every return visit with FIFO needs more than 20 units, even at the shortest sufficient hold.'
+      : 'For every visit to return with FIFO, use at least '+returnWindow+' minutes and '+returns.units+
+        (returns.units === 1 ? ' unit.' : ' units.')+' A visit at the deadline expires.'+
+        (study.window === returnWindow && study.units === returns.units ? ' Both settings are at their minimum.'
+          : ' <button type="button" class="btn outline" id="cap-use-returns">Run with minimum hold and stock for all returns</button>');
     const stats=r=>[r.queue?'FIFO with patience':'Reject when full',r.accepted,r.returns,r.expiries,r.timedOut+r.turnedAway,meanWait(r),utilization(r)];
     by('results').innerHTML='<section class="panel"><h2>Policy comparison</h2>'+table(['Policy','Allocated','Return visits','Expired holds','Unserved','Mean wait of allocated (min)','Stock utilization'],[stats(packet.direct),stats(packet.fifo)])+
     '<p id="cap-impact">'+returnImpact(study)+'</p>'+
     '<p id="cap-peak">Minimum stock to allocate every request on arrival: '+peak+(peak === 1 ? ' unit.' : ' units.')+' Holds can still expire.'+replay+'</p>'+
     '<p id="cap-fifo-stock">'+queuePlan+'</p>'+
+    '<p id="cap-return-plan">'+returnPlan+'</p>'+
     '<p>Utilization is occupied unit-minutes divided by stock × elapsed minutes from the first arrival to the last decision under that policy. Return visits are not purchases.</p></section>'+
     '<section class="panel"><h2>Hold-window sensitivity</h2>'+table(['FIFO window (min)','Allocated','Returns','Expired','Occupied unit-minutes'],packet.sensitivity.map(r=>[r.window,r.accepted,r.returns,r.expired,r.heldUnitMinutes]))+
     '</section><section class="panel"><h2>Request-by-request audit</h2><p>Each request has one row per policy. Times are in minutes. A dash means no unit was allocated.</p>'+
@@ -168,6 +181,13 @@ export function mountCapacity(main) {
     }
     offerStock('use-peak', peak);
     offerStock('use-fifo', queued?.units);
+    const applyReturns = by('use-returns');
+    if (applyReturns) applyReturns.onclick = () => {
+      by('stock').value = returns.units;
+      by('window').value = returnWindow;
+      by('run').click();
+      by('window').focus();
+    };
   }
   function invalidateChoice() {
     pendingBaseline = null;
