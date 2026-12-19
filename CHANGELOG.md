@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Capacity lab can set the shortest hold and fewest units for every FIFO request to return. It explains when the trace exceeds the hold or stock limit.
+
 Compare stock or hold settings in Capacity lab without first downloading and reopening a file.
 
 Capacity lab finds the fewest units that serve every request within its queue wait limit. Check the longest wait and rerun with that stock.

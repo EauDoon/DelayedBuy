@@ -1500,6 +1500,21 @@ def check_request_locator(page):
 def capacity_journey(page, base):
     trace = page.locator('#cap-trace')
     pin = page.locator('#cap-pin')
+    trace.fill('0,10,0\n0,1,9')
+    page.locator('#cap-window').fill('10')
+    page.locator('#cap-run').click()
+    pin.click()
+    page.locator('#cap-use-returns').press('Enter')
+    expect(page.locator('#cap-stock')).to_have_value('2')
+    expect(page.locator('#cap-window')).to_have_value('11')
+    expect(page.locator('#cap-window')).to_be_focused()
+    expect(page.locator('#cap-use-returns')).to_have_count(0)
+    with page.expect_download() as planned:
+        page.locator('#cap-download-comparison').click()
+    plans = json.loads(Path(planned.value.path()).read_bytes())
+    assert [plans[key]['fifo']['returns'] for key in ('previous', 'current')] == [0, 2]
+    page.locator('#cap-clear-comparison').click()
+    page.locator('#cap-stock').fill('1')
     trace.fill('0,4,0\n1,6,3\n4,1,0')
     page.locator('#cap-window').fill('30')
     expect(pin).to_be_disabled()
