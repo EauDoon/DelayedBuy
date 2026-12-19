@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Compare stock or hold settings in Capacity lab without first downloading and reopening a file.
+
 Capacity lab finds the fewest units that serve every request within its queue wait limit. Check the longest wait and rerun with that stock.
 
 Capacity lab calculates the minimum stock needed for immediate allocation and can rerun the trace at that level.

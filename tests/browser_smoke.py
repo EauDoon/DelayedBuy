@@ -1498,6 +1498,27 @@ def check_request_locator(page):
 
 
 def capacity_journey(page, base):
+    trace = page.locator('#cap-trace')
+    pin = page.locator('#cap-pin')
+    trace.fill('0,4,0\n1,6,3\n4,1,0')
+    page.locator('#cap-window').fill('30')
+    expect(pin).to_be_disabled()
+    page.locator('#cap-run').click()
+    pin.press('Enter')
+    expect(page.locator('#cap-stock')).to_be_focused()
+    page.locator('#cap-use-peak').click()
+    expect(page.locator('#cap-message')).to_contain_text('2 of 3 requests changed')
+    with page.expect_download() as comparison:
+        page.locator('#cap-download-comparison').click()
+    pair = json.loads(Path(comparison.value.path()).read_bytes())
+    assert [pair[key]['units'] for key in ('previous', 'current')] == [1, 2]
+    assert [pair[key]['fifo']['returns'] for key in ('previous', 'current')] == [2, 3]
+    trace.fill('0,4')
+    page.locator('#cap-run').click()
+    expect(pin).to_be_disabled()
+    trace.fill('0,4,2')
+    page.locator('#cap-run').click()
+    expect(page.locator('#cap-download-comparison')).to_have_count(0)
     reopen_capacity_study(page)
     check_partial_utilization(page)
     check_small_mean_wait(page)

@@ -81,7 +81,8 @@ export function mountCapacity(main) {
   '<section class="panel"><h2>Design a rehearsal</h2><label>Demand preset <select id="cap-preset"><option value="rush">Morning rush</option><option value="staggered">Staggered visits</option><option value="expiry">Expiry pressure</option><option value="custom" disabled>Custom trace</option></select></label>'+
   '<p><label>Stock units <input id="cap-stock" type="number" min="1" max="20" value="1"></label> <label>Hold window (minutes) <input id="cap-window" type="number" min="1" max="10080" value="1440"></label></p>'+
   '<label for="cap-trace">One request per line: arrival, visit delay after allocation, maximum queue wait (all in minutes)</label><textarea id="cap-trace" rows="6" cols="32" aria-describedby="cap-trace-help"></textarea><p id="cap-trace-help">Enter comma-separated values or paste three spreadsheet columns without a header. Saved studies use commas.</p>'+
-  '<p><button class="btn orange" type="button" id="cap-run">Compare policies</button> <button class="btn outline" type="button" id="cap-download">Download study JSON</button></p>'+
+  '<p><button class="btn orange" type="button" id="cap-run">Compare policies</button> <button class="btn outline" type="button" id="cap-pin" aria-describedby="cap-pin-help">Use current as baseline</button> <button class="btn outline" type="button" id="cap-download">Download study JSON</button></p>'+
+  '<p id="cap-pin-help">Keep these results in this tab as the Saved study. Then change stock or the hold window and compare again. Choosing a new baseline replaces the previous one.</p>'+
   '<label for="cap-open">Open a saved study or comparison</label> <input id="cap-open" type="file" accept=".json,application/json" aria-describedby="cap-open-help"><p id="cap-open-help">A comparison restores both studies and their differences. Its file stays on this device.</p>'+
   '<label for="cap-compare">Compare against a saved study or comparison</label> <input id="cap-compare" type="file" accept=".json,application/json" aria-describedby="cap-compare-help"><p id="cap-compare-help">Use the same requests in the same order. For a comparison file, choose either study to compare with your open results.</p><p role="status" id="cap-message"></p><div id="cap-choice" role="group" aria-labelledby="cap-message"></div></section><div id="cap-differences"></div><div id="cap-results"></div></div>';
   const by=id=>main.querySelector('#cap-'+id);
@@ -132,6 +133,7 @@ export function mountCapacity(main) {
     compare.disabled = false;
     by('differences').replaceChildren();
     by('download').disabled=false;
+    by('pin').disabled = false;
     const count = study.direct.rows.length;
     by('message').textContent = prefix + count + (count === 1 ? ' simulated request compared.' : ' simulated requests compared.');
     const peak = immediateStock(study);
@@ -192,6 +194,7 @@ export function mountCapacity(main) {
     packet = null;
     compare.disabled = true;
     by('download').disabled = true;
+    by('pin').disabled = true;
     by('results').replaceChildren();
     by('differences').replaceChildren();
     by('message').textContent = earlierStudy
@@ -391,6 +394,13 @@ export function mountCapacity(main) {
     // Rerunning the unchanged inputs ends the offer without accepting either study.
     earlierStudy ??= pendingBaseline;
     draw();
+  };
+  by('pin').onclick = () => {
+    if (!packet) return;
+    invalidateChoice();
+    showDifferences(packet, packet, compareStudyOutcomes(packet, packet),
+      'Baseline set. Change stock or the hold window and compare again. ');
+    by('stock').focus();
   };
   by('download').onclick = () => {
     if (packet) downloadJson(packet, 'delayedbuy-capacity-study.json');
