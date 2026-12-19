@@ -62,6 +62,8 @@ In the [local demo](http://127.0.0.1:4173/), switch between the SGD card and USD
 
 Choose **Run with minimum stock** to replay the trace with enough units to allocate every request on arrival. This counts overlapping holds until return or expiry. A unit freed at the arrival minute is available immediately. If more than 20 units are needed, the lab shows the count without offering a run.
 
+When shoppers can wait, **Run with FIFO minimum** tries the smallest stock that allocates every request within its own wait limit. The lab shows the longest wait at that stock. If the two minimums match, use the immediate allocation button. If no stock up to 20 works, the lab says so. Allocation still allows a hold to expire.
+
 In **Policy comparison**, check which requests gain or lose a return visit with FIFO. The totals can be identical even when different requests get the unit. Use the request numbers in the audit to check the wait and allocation times.
 
 In **Capacity lab**, enter one request per line or paste three spreadsheet columns without a header. Use whole minutes for arrival, visit delay after allocation and maximum queue wait, in that order. Separate values with commas or tabs. The editor keeps your pasted rows, while downloaded studies use commas so earlier versions can reopen them.
