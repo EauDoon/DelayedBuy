@@ -64,6 +64,8 @@ Choose **Run with minimum stock** to replay the trace with enough units to alloc
 
 When shoppers can wait, **Run with FIFO minimum** tries the smallest stock that allocates every request within its own wait limit. The lab shows the longest wait at that stock. If the two minimums match, use the immediate allocation button. If no stock up to 20 works, the lab says so. Allocation still allows a hold to expire.
 
+Choose **Run with minimum hold and stock for all returns** to see every FIFO visit return before expiry. The shortest hold is one minute longer than the longest visit delay. The lab finds the fewest units that also meet every wait limit. For example, a visit after ten minutes expires on a ten-minute hold and returns on an eleven-minute hold. If the plan needs more than 10,080 minutes or 20 units, the lab explains the limit. Set a baseline first to compare the changes.
+
 In **Policy comparison**, check which requests gain or lose a return visit with FIFO. The totals can be identical even when different requests get the unit. Use the request numbers in the audit to check the wait and allocation times.
 
 In **Capacity lab**, enter one request per line or paste three spreadsheet columns without a header. Use whole minutes for arrival, visit delay after allocation and maximum queue wait, in that order. Separate values with commas or tabs. The editor keeps your pasted rows, while downloaded studies use commas so earlier versions can reopen them.
