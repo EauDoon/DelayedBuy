@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Capacity lab finds the fewest units that serve every request within its queue wait limit. Check the longest wait and rerun with that stock.
+
 Capacity lab calculates the minimum stock needed for immediate allocation and can rerun the trace at that level.
 
 Capacity lab lists the requests that gain or lose a return visit under FIFO, even when the totals tie.
