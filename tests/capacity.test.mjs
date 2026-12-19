@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compareCapacity,immediateStock,readDemand,runCapacity} from '../core/capacity.mjs';
+import {compareCapacity,fifoStock,immediateStock,readDemand,runCapacity} from '../core/capacity.mjs';
 import {createReservationState,reservationView} from '../core/reservation.mjs';
 test('ties release first, input order breaks arrival ties, FIFO patience is inclusive',()=>{
  const p=compareCapacity('0,2,0\n0,2,2\n2,2,0',1,10);
@@ -51,4 +51,17 @@ test('minimum immediate stock covers each arrival, including releases at the dea
  assert.equal(runCapacity(trace,units,10,false).turnedAway,0);
  assert.equal(runCapacity(trace,units-1,10,false).turnedAway,1);
  assert.equal(immediateStock(compareCapacity('10,4,0\n0,15,0',2,10)),1);
+});
+
+test('FIFO minimum respects each wait limit even when immediate stock exceeds 20',()=>{
+ // Each unit can serve 1 + floor(patience / 4) simultaneous arrivals.
+ for (const patience of [0,3,4,7,8,80]) {
+   const trace=Array(21).fill('0,4,'+patience).join('\n');
+   const units=Math.ceil(21/(1+Math.floor(patience/4)));
+   const plan=fifoStock(compareCapacity(trace,6,30));
+   assert.deepEqual(plan,units>20 ? null : {units,longestWait:4*Math.floor(20/units)});
+ }
+ // The first hold expires at minute 4. A later, less patient arrival still needs its own unit.
+ assert.deepEqual(fifoStock(compareCapacity('1,2,0\n0,8,0\n0,8,4',1,4)),{units:3,longestWait:0});
+ assert.deepEqual(fifoStock(compareCapacity('0,8,0\n0,8,4',1,4)),{units:1,longestWait:4});
 });

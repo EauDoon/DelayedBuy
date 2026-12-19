@@ -65,6 +65,16 @@ export function immediateStock({direct, window}) {
   return peak;
 }
 
+// A queue may fit inside the lab limit even when simultaneous demand does
+// not. Test the actual FIFO policy at each smaller stock before offering it.
+export function fifoStock({trace, window}) {
+  for (let units = 1; units <= 20; units++) {
+    const result = runCapacity(trace, units, window, true);
+    if (!result.timedOut) return {units, longestWait: Math.max(...result.rows.map(row => row.wait))};
+  }
+  return null;
+}
+
 export function compareCapacity(trace, units, window) {
   const direct = runCapacity(trace,units,window,false), fifo = runCapacity(trace,units,window,true);
   const windows = [...new Set([Math.max(1,Math.floor(window/2)),window,Math.min(10080,window*2)])].sort((a,b)=>a-b);
