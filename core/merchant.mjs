@@ -656,6 +656,16 @@ function replay(state) {
   return book;
 }
 
+// A jump can cross several deadlines. Use receipt totals even if the catalog changed.
+export function advancePreview(view, hours) {
+  check([1, 24, 48].includes(hours), 'Advance the simulation by 1, 24 or 48 hours.');
+  const target = view.now + hours * HOUR;
+  const due = view.orders.filter(order =>
+    (order.status === 'cooling' || order.status === 'ready') && order.expiresAt <= target
+  ).sort((a, b) => a.expiresAt - b.expiresAt);
+  return {target, due, refundCents: due.reduce((sum, order) => sum + order.totalCents, 0)};
+}
+
 export function merchantEventLimit() { return LIMIT; }
 
 export function merchantState() { return {version: 2, events: []}; }
