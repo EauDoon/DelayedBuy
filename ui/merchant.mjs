@@ -1,6 +1,6 @@
-import { merchantApply, merchantView, priceRevision, stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines } from '../core/merchant.mjs';
+import { merchantApply, merchantView, advancePreview, priceRevision, stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines } from '../core/merchant.mjs';
 import { buildMerchantAudit, readMerchantBackup, recoveryPlan, merchantBackupByteLimit } from '../core/recovery.mjs';
-import { readMerchant, changeMerchant, changeReviewedPrice, restoreMerchant, subscribeMerchant } from './merchant-store.mjs';
+import { readMerchant, changeMerchant, changeReviewedAdvance, changeReviewedPrice, restoreMerchant, subscribeMerchant } from './merchant-store.mjs';
 
 const sgd = new Intl.NumberFormat('en-SG', { style: 'currency', currency: 'SGD', currencyDisplay: 'code' });
 const clock = new Intl.DateTimeFormat('en-GB', {
@@ -365,6 +365,18 @@ function repriceForm(view, draft) {
     '</strong></p><label>New unit price (SGD) <input id="sb-price" type="number" min="0.01" max="100000" step="0.01" required value="' +
     esc(draft.raw) + '"></label>' + submit('Review price change') + '<div id="sb-price-preview" tabindex="-1">' + preview + '</div></form>';
 }
+function clockImpact(view, hours) {
+  const {target, due, refundCents} = advancePreview(view, hours);
+  const heading = 'By ' + stamp(target) + ', ';
+  if (!due.length) return '<p>No reservations expire by ' + stamp(target) + '. <strong>' + money(0) + '</strong> refunded.</p>';
+  const rows = due.map(order => [esc(order.id), 'Shopper ' + esc(order.shopper), stamp(order.expiresAt),
+    order.lines.map(line => line.quantity + ' × ' + esc(line.sku)).join('<br>'), money(order.totalCents)]);
+  return '<div class="sb-quote"><p>' + heading + due.length +
+    (due.length === 1 ? ' reservation will have expired.' : ' reservations will have expired.') +
+    ' Total simulated refund <strong>' + money(refundCents) + '</strong>.</p>' +
+    table(['Receipt', 'Shopper', 'Expires', 'Hold released', 'Refund'], rows) + '</div>';
+}
+
 function operations(view, draft, reviewed, stocktake, shortage, decision, price) {
   const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
   const priceInput = ' type="number" min="0.01" max="100000" step="0.01" required';
@@ -380,7 +392,9 @@ function operations(view, draft, reviewed, stocktake, shortage, decision, price)
     (open.length ? open.map(o => receipt(o, true, view.catalog)).join('') : '<p>Queue empty.</p>') + '</section>' +
     returnQueue(view, decision) + '<section class="panel" id="sb-returns">' + returnDesk(view, draft, reviewed) + '</section>' +
     '<section class="panel"><h2>Simulation clock</h2><p>Time moves only when you advance it. All shoppers share this clock.</p>' +
-    '<form id="sb-clock" class="sb-fields"><label>Advance by <select id="sb-advance">' + hoursOptions(1) + '</select></label>' + submit('Advance clock') + '</form></section>';
+    '<form id="sb-clock"><div class="sb-fields"><label>Advance by <select id="sb-advance">' + hoursOptions(1) + '</select></label></div>' +
+    '<div id="sb-clock-impact" aria-live="polite"></div>' +
+    '<button type="submit" class="btn black" aria-describedby="sb-clock-impact">Advance clock</button></form></section>';
 }
 function recoveryPanel(recovery) {
   const picker = '<section class="panel" id="sb-recovery"><h2>Recover a journal</h2>' +
@@ -781,6 +795,13 @@ export function mountMerchant(main) {
     shell.querySelectorAll('[data-desk]').forEach(b => { b.disabled = !enabled; });
   }
 
+  let clockReview;
+  function updateClockPreview() {
+    const hours = Number(by('sb-advance').value);
+    by('sb-clock-impact').innerHTML = clockImpact(view, hours);
+    clockReview = {hours, journal: view.journal};
+  }
+
   function draw(preserveFields = false) {
     if (!active || !view) return;
     syncRequests();
@@ -838,6 +859,9 @@ export function mountMerchant(main) {
       returnDraft.sku = by('sb-return-sku').value;
     }
     for (const [id, value] of saved) if (by(id)) by(id).value = value;
+    // A peer refresh preserves the selected jump. Preview that duration after restoring fields.
+    clockReview = undefined;
+    if (desk === 'Operations') updateClockPreview();
     if (focusedId) by(focusedId)?.focus({ preventScroll: true });
   }
   function unavailable(error) {
@@ -912,7 +936,7 @@ export function mountMerchant(main) {
     });
   }
 
-  async function writeChange(apply, success, after) {
+  async function writeChange(apply, success, after = () => {}) {
     if (busy || !view) return;
     busy = true;
     closeAvailable();
@@ -1204,7 +1228,9 @@ export function mountMerchant(main) {
   });
   shell.addEventListener('change', event => {
     const { id, value } = event.target;
-    if (id === 'sb-price-sku') {
+    if (id === 'sb-advance') {
+      updateClockPreview();
+    } else if (id === 'sb-price-sku') {
       price = {sku: value, raw: ''};
       draw(true);
     } else if (id === 'sb-correction-slip') {
@@ -1492,9 +1518,18 @@ export function mountMerchant(main) {
           commit({ ...req, type: 'list', sku: value('sb-new-sku').trim().toUpperCase(),
             name: value('sb-new-name').trim(), priceCents: asCents(value('sb-new-price')) }, 'Item listed. Record a stock receipt to make it available.');
           break;
-        case 'sb-clock':
-          commit({ ...req, type: 'advance', hours: Number(value('sb-advance')) }, 'Simulation clock advanced.');
+        case 'sb-clock': {
+          const hours = Number(value('sb-advance'));
+          if (!clockReview || clockReview.hours !== hours || clockReview.journal !== view.journal) {
+            updateClockPreview();
+            showMessage('Review the updated clock preview before advancing.');
+            break;
+          }
+          const expected = clockReview.journal;
+          writeChange(() => changeReviewedAdvance({...req, type: 'advance', hours}, expected),
+            'Simulation clock advanced.');
           break;
+        }
       }
     } catch (error) { showMessage(error.message); }
   });

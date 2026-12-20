@@ -115,6 +115,29 @@ def run(standalone, static_site):
         assert results.count("ok") == 1 and any("stock" in m.lower() for m in results), results
         view = pages[0].evaluate("merchant.readMerchant()")
         assert view["reconciliation"]["heldCents"] == 18000
+        # A competing write can arrive between displaying the price and committing
+        # the jump. The store must check the reviewed journal inside the write.
+        page.bring_to_front()
+        button(page, "Operations").click()
+        page.locator("#sb-advance").select_option("48")
+        effect = page.locator("#sb-clock-impact")
+        held = next(order for order in view["orders"] if order["status"] == "cooling")
+        expect(effect).to_contain_text(held["id"])
+        expect(effect).to_contain_text("180.00")
+        assert pages[0].evaluate("merchant.readMerchant()") == view
+        changed = pages[1].evaluate("""merchant.changeMerchant({
+            type:'price',requestId:'later-price',sku:'ARC',priceCents:19900
+        })""")
+        refusal = pages[0].evaluate("""journal => merchant.changeReviewedAdvance(
+            {type:'advance',requestId:'stale-clock',hours:48}, journal
+        ).then(() => '', error => error.message)""", view["journal"])
+        assert "shop changed" in refusal
+        assert pages[0].evaluate("merchant.readMerchant()") == changed
+        expect(page.locator("#sb-advance")).to_have_value("48")
+        expect(effect).to_contain_text("180.00")
+        page.locator("#sb-advance").select_option("1")
+        expect(effect).to_contain_text("No reservations expire")
+        print("Clock preview preserved the receipt price and refused a stale cross-tab write.")
         # Corrupt a synthetic record in this disposable profile and verify the app preserves it.
         tab = pages[0]
         tab.evaluate("""() => new Promise((res,rej) => {

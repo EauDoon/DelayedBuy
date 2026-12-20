@@ -28,7 +28,7 @@ Open [the local shop](http://127.0.0.1:4173/#sandbox). Merchant writes need Inde
 | Resolve a shortage | **Operations → Shortage desk.** Report the count to pause the SKU; recount before reopening it. A shopper can wait, cancel, or buy the unpaused lines of a ready basket before expiry. |
 | Return or replace an item | **Shop → Request a return.** The merchant reviews each request in **Operations**. Accepted cash returns refund the receipt price. A same-SKU exchange writes off the defective item and issues a replacement without changing payment. |
 
-The shopper can complete a reservation from the end of cooling until 24 hours later; at the deadline, expiry wins. The clock moves only when an operator advances it. The journal reconciles funded = held + paid + refunded.
+The shopper can complete a reservation from the end of cooling until 24 hours later; at the deadline, expiry wins. In **Operations → Simulation clock**, choose 1, 24 or 48 hours to see which receipts would expire, what stock would be released and each refund at the original basket price. Only **Advance clock** changes the time. If another tab changes the journal before the jump is saved, review the updated preview and try again. The journal reconciles funded = held + paid + refunded.
 
 In **Journal**, use **Older commands** or **Older postings** to inspect earlier activity. Each table moves independently. **Newer** returns toward the latest records. Reopening Journal shows the newest 50 commands and 100 postings. The JSON download always includes the entire history.
 
