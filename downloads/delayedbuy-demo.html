@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-hoVkA0KEhnAG1L1gBhO2mGYMjDDh5sAYMw1u50I+HZI='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-++Z3HcIDEujok/8GfNLHMTTNI4B6niaGyZxhed23dxI='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -3039,6 +3039,16 @@ function replay(state) {
   return book;
 }
 
+// A jump can cross several deadlines. Use receipt totals even if the catalog changed.
+function advancePreview(view, hours) {
+  check([1, 24, 48].includes(hours), 'Advance the simulation by 1, 24 or 48 hours.');
+  const target = view.now + hours * HOUR;
+  const due = view.orders.filter(order =>
+    (order.status === 'cooling' || order.status === 'ready') && order.expiresAt <= target
+  ).sort((a, b) => a.expiresAt - b.expiresAt);
+  return {target, due, refundCents: due.reduce((sum, order) => sum + order.totalCents, 0)};
+}
+
 function merchantEventLimit() { return LIMIT; }
 
 function merchantState() { return {version: 2, events: []}; }
@@ -3370,7 +3380,7 @@ function merchantView(state) {
     ...(book.deliveries.size ? {deliveries: [...book.deliveries.values()]} : {}), reconciliation: reconcile(book)};
 }
 
-return { stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines, merchantEventLimit, merchantState, priceRevision, applyReviewedPrice, merchantApply, merchantView };
+return { stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines, advancePreview, merchantEventLimit, merchantState, priceRevision, applyReviewedPrice, merchantApply, merchantView };
 })();
 const demoModule1 = (() => {
 // JSON.parse accepts duplicate keys, including spellings that differ only by
@@ -3614,6 +3624,15 @@ function changeMerchant(command) {
   if (!command) return Promise.reject(new Error('A merchant command is required.'));
   return access(state => merchantApply(state, command));
 }
+// Even a previously safe jump may now close a reservation from another tab.
+// Compare the reviewed journal inside the same transaction that appends the jump.
+function changeReviewedAdvance(command, expected) {
+  return access(current => {
+    if (command.type !== 'advance' || JSON.stringify(current) !== JSON.stringify(expected))
+      throw new Error('The shop changed. Review the updated clock preview before advancing.');
+    return merchantApply(current, command);
+  });
+}
 function changeReviewedPrice(command, revision) {
   return access(state => applyReviewedPrice(state, command, revision));
 }
@@ -3642,12 +3661,12 @@ function subscribeMerchant(refresh) {
   };
 }
 
-return { readMerchant, changeMerchant, changeReviewedPrice, restoreMerchant, subscribeMerchant };
+return { readMerchant, changeMerchant, changeReviewedAdvance, changeReviewedPrice, restoreMerchant, subscribeMerchant };
 })();
 const demoModule4 = (() => {
-const { merchantApply, merchantView, priceRevision, stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines } = demoModule0;
+const { merchantApply, merchantView, advancePreview, priceRevision, stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines } = demoModule0;
 const { buildMerchantAudit, readMerchantBackup, recoveryPlan, merchantBackupByteLimit } = demoModule2;
-const { readMerchant, changeMerchant, changeReviewedPrice, restoreMerchant, subscribeMerchant } = demoModule3;
+const { readMerchant, changeMerchant, changeReviewedAdvance, changeReviewedPrice, restoreMerchant, subscribeMerchant } = demoModule3;
 
 const sgd = new Intl.NumberFormat('en-SG', { style: 'currency', currency: 'SGD', currencyDisplay: 'code' });
 const clock = new Intl.DateTimeFormat('en-GB', {
@@ -4012,6 +4031,18 @@ function repriceForm(view, draft) {
     '</strong></p><label>New unit price (SGD) <input id="sb-price" type="number" min="0.01" max="100000" step="0.01" required value="' +
     esc(draft.raw) + '"></label>' + submit('Review price change') + '<div id="sb-price-preview" tabindex="-1">' + preview + '</div></form>';
 }
+function clockImpact(view, hours) {
+  const {target, due, refundCents} = advancePreview(view, hours);
+  const heading = 'By ' + stamp(target) + ', ';
+  if (!due.length) return '<p>No reservations expire by ' + stamp(target) + '. <strong>' + money(0) + '</strong> refunded.</p>';
+  const rows = due.map(order => [esc(order.id), 'Shopper ' + esc(order.shopper), stamp(order.expiresAt),
+    order.lines.map(line => line.quantity + ' × ' + esc(line.sku)).join('<br>'), money(order.totalCents)]);
+  return '<div class="sb-quote"><p>' + heading + due.length +
+    (due.length === 1 ? ' reservation will have expired.' : ' reservations will have expired.') +
+    ' Total simulated refund <strong>' + money(refundCents) + '</strong>.</p>' +
+    table(['Receipt', 'Shopper', 'Expires', 'Hold released', 'Refund'], rows) + '</div>';
+}
+
 function operations(view, draft, reviewed, stocktake, shortage, decision, price) {
   const skuOptions = options(view.catalog.map(p => [p.sku, p.sku + ' · ' + p.name]));
   const priceInput = ' type="number" min="0.01" max="100000" step="0.01" required';
@@ -4027,7 +4058,9 @@ function operations(view, draft, reviewed, stocktake, shortage, decision, price)
     (open.length ? open.map(o => receipt(o, true, view.catalog)).join('') : '<p>Queue empty.</p>') + '</section>' +
     returnQueue(view, decision) + '<section class="panel" id="sb-returns">' + returnDesk(view, draft, reviewed) + '</section>' +
     '<section class="panel"><h2>Simulation clock</h2><p>Time moves only when you advance it. All shoppers share this clock.</p>' +
-    '<form id="sb-clock" class="sb-fields"><label>Advance by <select id="sb-advance">' + hoursOptions(1) + '</select></label>' + submit('Advance clock') + '</form></section>';
+    '<form id="sb-clock"><div class="sb-fields"><label>Advance by <select id="sb-advance">' + hoursOptions(1) + '</select></label></div>' +
+    '<div id="sb-clock-impact" aria-live="polite"></div>' +
+    '<button type="submit" class="btn black" aria-describedby="sb-clock-impact">Advance clock</button></form></section>';
 }
 function recoveryPanel(recovery) {
   const picker = '<section class="panel" id="sb-recovery"><h2>Recover a journal</h2>' +
@@ -4428,6 +4461,13 @@ function mountMerchant(main) {
     shell.querySelectorAll('[data-desk]').forEach(b => { b.disabled = !enabled; });
   }
 
+  let clockReview;
+  function updateClockPreview() {
+    const hours = Number(by('sb-advance').value);
+    by('sb-clock-impact').innerHTML = clockImpact(view, hours);
+    clockReview = {hours, journal: view.journal};
+  }
+
   function draw(preserveFields = false) {
     if (!active || !view) return;
     syncRequests();
@@ -4485,6 +4525,9 @@ function mountMerchant(main) {
       returnDraft.sku = by('sb-return-sku').value;
     }
     for (const [id, value] of saved) if (by(id)) by(id).value = value;
+    // A peer refresh preserves the selected jump. Preview that duration after restoring fields.
+    clockReview = undefined;
+    if (desk === 'Operations') updateClockPreview();
     if (focusedId) by(focusedId)?.focus({ preventScroll: true });
   }
   function unavailable(error) {
@@ -4559,7 +4602,7 @@ function mountMerchant(main) {
     });
   }
 
-  async function writeChange(apply, success, after) {
+  async function writeChange(apply, success, after = () => {}) {
     if (busy || !view) return;
     busy = true;
     closeAvailable();
@@ -4851,7 +4894,9 @@ function mountMerchant(main) {
   });
   shell.addEventListener('change', event => {
     const { id, value } = event.target;
-    if (id === 'sb-price-sku') {
+    if (id === 'sb-advance') {
+      updateClockPreview();
+    } else if (id === 'sb-price-sku') {
       price = {sku: value, raw: ''};
       draw(true);
     } else if (id === 'sb-correction-slip') {
@@ -5139,9 +5184,18 @@ function mountMerchant(main) {
           commit({ ...req, type: 'list', sku: value('sb-new-sku').trim().toUpperCase(),
             name: value('sb-new-name').trim(), priceCents: asCents(value('sb-new-price')) }, 'Item listed. Record a stock receipt to make it available.');
           break;
-        case 'sb-clock':
-          commit({ ...req, type: 'advance', hours: Number(value('sb-advance')) }, 'Simulation clock advanced.');
+        case 'sb-clock': {
+          const hours = Number(value('sb-advance'));
+          if (!clockReview || clockReview.hours !== hours || clockReview.journal !== view.journal) {
+            updateClockPreview();
+            showMessage('Review the updated clock preview before advancing.');
+            break;
+          }
+          const expected = clockReview.journal;
+          writeChange(() => changeReviewedAdvance({...req, type: 'advance', hours}, expected),
+            'Simulation clock advanced.');
           break;
+        }
       }
     } catch (error) { showMessage(error.message); }
   });

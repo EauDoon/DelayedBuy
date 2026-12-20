@@ -100,6 +100,15 @@ export function changeMerchant(command) {
   if (!command) return Promise.reject(new Error('A merchant command is required.'));
   return access(state => merchantApply(state, command));
 }
+// Even a previously safe jump may now close a reservation from another tab.
+// Compare the reviewed journal inside the same transaction that appends the jump.
+export function changeReviewedAdvance(command, expected) {
+  return access(current => {
+    if (command.type !== 'advance' || JSON.stringify(current) !== JSON.stringify(expected))
+      throw new Error('The shop changed. Review the updated clock preview before advancing.');
+    return merchantApply(current, command);
+  });
+}
 export function changeReviewedPrice(command, revision) {
   return access(state => applyReviewedPrice(state, command, revision));
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {merchantState, merchantView, merchantApply} from '../core/merchant.mjs';
+import {merchantState, merchantView, merchantApply, advancePreview} from '../core/merchant.mjs';
 
 const fresh = merchantState;
 const view = merchantView;
@@ -160,4 +160,55 @@ test('a pending basket must be reviewed again after a clock change; a committed 
   const current = view(later).now;
   const next = apply(later, {...quote, requestId:'reviewed', quotedAt:current});
   assert.equal(view(next).orders.at(-1).readyAt, current + hours(1));
+});
+
+// For each history compare the preview with actual postings, not a second deadline filter.
+test('clock preview matches all 435 simulated jumps without moving time', () => {
+  const periods = [1, 24, 48];
+  let trials = 0;
+  function compare(state) {
+    const prior = view(state);
+    const saved = structuredClone(prior);
+    for (const hours of periods) {
+      const preview = advancePreview(prior, hours);
+      const next = view(apply(state, advance('jump', hours)));
+      const postings = next.entries.slice(prior.entries.length);
+      assert.equal(preview.target, next.now);
+      assert.deepEqual(preview.due.map(order => [order.id, order.totalCents, order.expiresAt]),
+        postings.filter(p => p.kind === 'refund').map(p => [p.orderId, p.refundedCents, p.at]));
+      assert.deepEqual(preview.due.flatMap(o => o.lines.map(l => [o.id, l.sku, l.quantity])),
+        postings.filter(p => p.kind === 'release').map(p => [p.orderId, p.sku, -p.deltaReserved]));
+      assert.equal(preview.refundCents, next.reconciliation.refundedCents - prior.reconciliation.refundedCents);
+      assert.equal(next.reconciliation.ok, true);
+      trials++;
+    }
+    assert.deepEqual(prior, saved);
+  }
+  compare(fresh());
+  for (const a of periods) for (const b of periods) {
+    for (const gap of [0, ...periods]) for (const wait of [0, ...periods]) {
+      let state = apply(fresh(), checkout('first', {coolingHours: a}));
+      if (gap) state = apply(state, advance('gap', gap));
+      state = apply(state, checkout('second', {shopper: 'B', lines: [tray], coolingHours: b, quotedAt: view(state).now}));
+      if (wait) state = apply(state, advance('wait', wait));
+      compare(state);
+    }
+  }
+  assert.equal(trials, 435);
+});
+
+test('clock preview uses the held price and includes the exact deadline while another tray becomes ready', () => {
+  let state = apply(fresh(), checkout('first'));
+  state = apply(state, {type: 'price', requestId: 'raise', sku: 'ARC', priceCents: 19900});
+  state = apply(state, advance('day', 24));
+  state = apply(state, checkout('tray', {shopper: 'B', lines: [tray], quotedAt: view(state).now}));
+  const preview = advancePreview(view(state), 1);
+  assert.deepEqual(preview.due.map(order => order.id), ['first']);
+  assert.equal(preview.refundCents, 22800);
+  const next = view(apply(state, advance('jump', 1)));
+  assert.deepEqual(next.orders.map(o => o.status), ['expired', 'ready']);
+  assert.equal(next.reconciliation.heldCents, 4500);
+  assert.throws(() => advancePreview(next, 25), /Advance/);
+  const closed = view(apply(apply(state, advance('jump', 1)), decide('cancel','release','tray','B')));
+  assert.deepEqual(advancePreview(closed, 48).due, []);
 });
