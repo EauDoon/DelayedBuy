@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Find a merchant command by its exact request ID across the entire journal and see the associated postings together.
+
 Capacity lab can set the shortest hold and fewest units for every FIFO request to return. It explains when the trace exceeds the hold or stock limit.
 
 Compare stock or hold settings in Capacity lab without first downloading and reopening a file.

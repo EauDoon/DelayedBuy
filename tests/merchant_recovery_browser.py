@@ -143,6 +143,18 @@ def run(standalone, static_site, original=None):
         select_backup(tab, {'name': 'long.json', 'mimeType': 'application/json',
                             'buffer': json.dumps(packet).encode()})
         confirm(tab)
+        lookup = tab.get_by_label('Exact request ID')
+        result = tab.locator('#sb-lookup-result')
+        for key, expected in [('delivery-1', 'Command 1 · stock · delivery-1'),
+                              ('delivery-105', 'Command 105 · stock · delivery-105'),
+                              ('delivery-', 'No command'), ('Delivery-1', 'No command')]:
+            lookup.fill(key)
+            expect(result).to_be_empty()
+            lookup.press('Enter')
+            expect(result).to_contain_text(expected)
+            if key == 'delivery-1':
+                expect(result.locator('tbody tr')).to_have_count(1)
+                expect(result).to_contain_text('MUG')
         for name, label, count in [('commands', 'Sequence', 105), ('postings', 'Entry', 108)]:
             table = tab.get_by_role('region', name=label + ' table', exact=True)
             numbers = table.locator('tbody tr td:first-child')

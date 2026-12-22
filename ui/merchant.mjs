@@ -558,6 +558,20 @@ function exchangeJournal(view, linked) {
         [p.seq, esc(p.kind), p.quantity, p.deltaOnHand, money(p.refundedCents)])) + '</article>').join('') :
     '<p>' + (linked ? 'This exchange is unavailable in the current journal.' : 'No replacements issued.') + '</p>') + '</section>';
 }
+function commandLookup(view, requestId) {
+  const index = view.journal.events.findIndex(event => event.requestId === requestId);
+  if (index < 0) return '<p>No command matches this exact request ID.</p>';
+  const event = view.journal.events[index];
+  const entries = view.entries.filter(entry => entry.requestId === requestId);
+  const heading = '<h3>Command ' + (index + 1) + ' · ' + esc(event.type) + ' · ' + esc(requestId) + '</h3>';
+  if (!entries.length) return heading + '<p>This command has no postings.</p>';
+  return heading + table(['Posting', 'Time', 'Movement', 'Receipt', 'SKU', 'On-hand Δ', 'Reserved Δ',
+    'Funded Δ', 'Held Δ', 'Paid Δ', 'Refunded Δ'], entries.map(entry => [
+    entry.seq, stamp(entry.at), esc(entry.kind), esc(entry.orderId ?? '—'), esc(entry.sku ?? '—'),
+    entry.deltaOnHand, entry.deltaReserved, money(entry.fundedCents), money(entry.heldCents),
+    money(entry.paidCents), money(entry.refundedCents)]));
+}
+
 function journalPage(records, name, limit, pages) {
   // Null follows the latest entry. Hold older pages at an absolute sequence
   // so an append in another tab cannot silently shift the page being read.
@@ -587,7 +601,10 @@ function journal(view, recovery, linkedCase, linkedExchange, pages) {
     '</strong> · ' + view.catalog.length + ' items, ' + view.orders.length + ' receipts, ' + view.entries.length +
     ' postings.</p><dl class="sb-totals">' + totals + '</dl><p>Funded equals held plus net paid plus refunded. Refunds include reservation releases and sale returns. Gross sold units include later returns.</p>' +
     rec.issues.map(i => '<p>' + esc(i) + '</p>').join('') + action('Download audit JSON', 'data-sb="export"') +
-    '</section>' + recoveryPanel(recovery) + stocktakeHistory(view) + shortageHistory(view, linkedCase) + settlementHistory(view) + exchangeJournal(view, linkedExchange) + '<section class="panel"><h2>Journal postings</h2><p id="sb-range-postings" tabindex="-1">Showing ' + postings.range + ' of ' + view.entries.length +
+    '</section><section class="panel"><h2>Find a command</h2><form id="sb-lookup">' +
+    '<label>Exact request ID <input id="sb-find-request" required autocomplete="off" spellcheck="false"></label>' +
+    submit('Find request') + '</form><div id="sb-lookup-result" role="status"></div></section>' +
+    recoveryPanel(recovery) + stocktakeHistory(view) + shortageHistory(view, linkedCase) + settlementHistory(view) + exchangeJournal(view, linkedExchange) + '<section class="panel"><h2>Journal postings</h2><p id="sb-range-postings" tabindex="-1">Showing ' + postings.range + ' of ' + view.entries.length +
     ' inventory and money postings. The download covers the entire journal.</p>' + postings.controls +
     table(['Entry', 'Time', 'Movement', 'Receipt', 'SKU', 'On-hand Δ', 'Reserved Δ', 'Funded Δ', 'Held Δ', 'Paid Δ', 'Refunded Δ'], entries) +
     '</section><section class="panel"><h2>Accepted commands</h2><p id="sb-range-commands" tabindex="-1">Showing ' + history.range + ' of ' +
@@ -1482,10 +1499,17 @@ export function mountMerchant(main) {
       showMessage('Audit download prepared.');
     }
   });
+  shell.addEventListener('input', event => {
+    if (event.target.id === 'sb-find-request') by('sb-lookup-result').replaceChildren();
+  });
   shell.addEventListener('submit', event => {
     event.preventDefault();
     if (busy || !view) return;
     const value = id => by(id).value;
+    if (event.target.id === 'sb-lookup' && desk === 'Journal') {
+      by('sb-lookup-result').innerHTML = commandLookup(view, value('sb-find-request').trim());
+      return;
+    }
     const req = { requestId: newRequestId() };
     try {
       switch (event.target.id) {
