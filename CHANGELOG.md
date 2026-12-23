@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+DelayedBuy is now available under the [MIT licence](LICENSE).
+
 ## 2.10.0 · 23 December 2026
 
 The merchant sandbox now names the next step at the top of the page and takes you to it. A bar shows held, paid and refunded funds as they move. The catalog uses item cards with quantity steppers and a running basket total. On phones, the old table hid the quantity column off screen.

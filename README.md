@@ -112,3 +112,7 @@ The app is plain HTML, CSS and ES modules. The tests need Node.js and Python 3. 
 | `economics/` | Assumptions, fixtures and tests behind the report |
 | `tests/`, `scripts/` | Unit and browser tests, and the packager |
 | `docs/`, `downloads/` | Built output. GitHub Pages serves `docs/`. Run `npm run build` instead of editing it. |
+
+## Licence
+
+[MIT](LICENSE). Use, change and share the code, and keep the copyright notice. The bundled typefaces have their own [SIL Open Font Licence terms](ui/assets/FONT-LICENSES.txt).

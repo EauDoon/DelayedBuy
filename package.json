@@ -3,6 +3,7 @@
   "version": "2.10.0",
   "private": true,
   "type": "module",
+  "license": "MIT",
   "description": "Rehearse a cooling-off period: reserve stock, move the clock, reconcile every unit and cent, and plan capacity.",
   "homepage": "https://eaudoon.github.io/DelayedBuy/",
   "repository": { "type": "git", "url": "git+https://github.com/EauDoon/DelayedBuy.git" },
