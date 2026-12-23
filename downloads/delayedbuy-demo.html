@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-dQmAFYpDAFSPTWRai1VmmPoo/CPVuiBFw2JUFlJHv7I='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8M82cKX+UHHmaMArV4BWNfhsfdgxNNhpAgemWW6GSMA='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -3838,7 +3838,7 @@ const demoModule5 = (() => {
 function nextStep(view) {
   const claim = view.orders.flatMap(o => o.returnRequests ?? []).find(r => r.status === 'pending');
   if (claim) return { stage: 2, desk: 'Operations', target: 'sb-return-queue', label: 'Answer the shopper',
-    text: 'Shopper ' + claim.shopper + ' has asked to return ' + claim.quantity + ' × ' + claim.sku + '. Accept or reject it.' };
+    text: 'Shopper ' + claim.shopper + ' has asked to ' + (claim.remedy === 'exchange' ? 'replace ' : 'return ') + claim.quantity + ' × ' + claim.sku + '. Accept or reject it.' };
 
   const paused = new Set(view.catalog.filter(p => p.shortageCaseId).map(p => p.sku));
   const open = view.orders.filter(o => o.status === 'ready' || o.status === 'cooling').sort((a, b) => a.expiresAt - b.expiresAt);

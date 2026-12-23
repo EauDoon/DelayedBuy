@@ -21,9 +21,12 @@ test('the guide walks a new shop from basket to books', () => {
   s = merchantApply(s, { type: 'complete', requestId: 'pay', orderId: 'sale', actor: 'A' });
   assert.deepEqual([step(s).desk, step(s).stage], ['Journal', 3]);
   const line = merchantView(s).orders[0].lines[0];
-  s = merchantApply(s, { type: 'requestReturn', requestId: 'claim', orderId: 'sale', actor: 'A', sku: 'MUG', quantity: 1,
-    expectedAvailable: returnableQuantity(line), reason: 'Chipped' });
-  assert.equal(step(s).target, 'sb-return-queue');
+  for (const [type, asks] of [['requestReturn', 'return'], ['requestExchange', 'replace']]) {
+    const claimed = merchantApply(s, { type, requestId: 'claim', orderId: 'sale', actor: 'A', sku: 'MUG', quantity: 1,
+      expectedAvailable: returnableQuantity(line), reason: 'Chipped' });
+    assert.equal(step(claimed).target, 'sb-return-queue');
+    assert.match(step(claimed).text, new RegExp('asked to ' + asks + ' 1 × MUG'));
+  }
 });
 
 test('the shortest useful jump follows the reservation that is ready first, not the one that opened first', () => {
