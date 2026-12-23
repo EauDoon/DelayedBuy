@@ -23,6 +23,16 @@ export function readDemand(text) {
     return { id: i+1, arrival, need, patience };
   });
 }
+// Accept what a spreadsheet exports: a byte-order mark, one header row, and
+// commas, semicolons or tabs between columns. Validation stays in readDemand.
+export function demandFromFile(text) {
+  if (typeof text !== 'string') throw Error('Choose a text file with one request per line.');
+  const lines = text.replace(/^\uFEFF/, '').trim().split(/\r?\n/);
+  if (/[a-z]/i.test(lines[0])) lines.shift();
+  const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim()).join(',')).join('\n');
+  readDemand(trace);
+  return trace;
+}
 export function runCapacity(trace, units, window, queue) {
   integer(units,1,20,'Stock'); integer(window,1,10080,'Window');
   if (typeof queue !== 'boolean') throw Error('Choose a queue policy.');
@@ -73,6 +83,28 @@ export function fifoStock({trace, window}) {
     if (!result.timedOut) return {units, longestWait: Math.max(...result.rows.map(row => row.wait))};
   }
   return null;
+}
+
+// The smallest settings that meet each service goal for this trace.
+// A null means that no setting inside the lab limits meets it.
+export function capacityPlan(study) {
+  const immediate = immediateStock(study);
+  const fifo = fifoStock(study);
+  // A visit on the deadline expires. Once all visits fit, longer holds
+  // cannot change occupancy, so the FIFO minimum also minimizes stock.
+  const window = Math.max(...study.direct.rows.map(r => r.need)) + 1;
+  const returns = window > 10080 ? null : study.window >= window ? fifo : fifoStock({trace: study.trace, window});
+  return { immediate, fifo, returns: { window: window > 10080 ? null : window, units: returns?.units ?? null } };
+}
+
+// Return visits at each stock level, up to the point where nobody waits.
+export function stockCurve({trace, units, window, direct}) {
+  const last = Math.min(20, Math.max(units, immediateStock({direct, window})) + 1);
+  return Array.from({length: last}, (_, i) => ({
+    units: i + 1,
+    direct: runCapacity(trace, i + 1, window, false).returns,
+    fifo: runCapacity(trace, i + 1, window, true).returns,
+  }));
 }
 
 export function compareCapacity(trace, units, window) {

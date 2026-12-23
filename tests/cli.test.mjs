@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { capacityPlan, compareCapacity, demandFromFile, readCapacityStudy, runCapacity, stockCurve } from '../core/capacity.mjs';
+
+const cli = (args, input) => spawnSync(process.execPath, ['bin/delayedbuy.mjs', ...args], { encoding: 'utf8', input });
+const example = 'examples/weekend-requests.csv';
+
+test('spreadsheet exports with a header, BOM, semicolons or tabs load as the same trace', () => {
+  const trace = '0,10,0\n1,5,20';
+  for (const text of [trace, '\uFEFFarrival,delay,wait\r\n0,10,0\r\n1,5,20\r\n', '0;10;0\n1;5;20', 'a\tb\tc\n0\t10\t0\n1\t5\t20'])
+    assert.equal(demandFromFile(text), trace);
+  assert.throws(() => demandFromFile('arrival,delay,wait'), /Enter 1/);
+  // Only the first row may be a header.
+  assert.throws(() => demandFromFile('0,10,0\narrival,delay,wait'), /Line 2/);
+});
+
+test('the stock curve ends one unit after immediate allocation and matches independent runs', () => {
+  const study = compareCapacity('0,120,0\n0,60,180\n15,600,30\n90,120,180\n120,40,60', 1, 1440);
+  assert.deepEqual(stockCurve(study).map(r => [r.units, r.direct, r.fifo]), [[1, 2, 3], [2, 4, 4], [3, 5, 5], [4, 5, 5]]);
+  assert.equal(stockCurve(compareCapacity(Array(30).fill('0,5,0').join('\n'), 1, 10)).length, 20);
+});
+
+test('the plan is minimal: one unit or one minute less breaks each promise', () => {
+  const trace = demandFromFile(readFileSync(example, 'utf8'));
+  const study = compareCapacity(trace, 1, 1440);
+  const plan = capacityPlan(study);
+  assert.equal(runCapacity(trace, plan.immediate, 1440, false).turnedAway, 0);
+  assert.ok(runCapacity(trace, plan.immediate - 1, 1440, false).turnedAway > 0);
+  assert.equal(runCapacity(trace, plan.fifo.units, 1440, true).timedOut, 0);
+  assert.ok(runCapacity(trace, plan.fifo.units - 1, 1440, true).timedOut > 0);
+  assert.equal(runCapacity(trace, plan.returns.units, plan.returns.window, true).returns, 8);
+  assert.ok(runCapacity(trace, plan.returns.units, plan.returns.window - 1, true).returns < 8);
+  assert.deepEqual(capacityPlan(compareCapacity('0,10080,0', 1, 1440)).returns, { window: null, units: null });
+});
+
+test('capacity prints a summary, and its JSON opens in the lab', () => {
+  const text = cli(['capacity', example, '--stock', '2']);
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /8 requests, 2 units in stock, 1440 minute hold/);
+  assert.match(text.stdout, /Give everyone a unit on arrival: 4 units/);
+  const json = cli(['capacity', '-', '--json'], readFileSync(example));
+  assert.equal(readCapacityStudy(json.stdout).units, 1);
+});
+
+test('audit replays a journal and refuses one with edited totals', () => {
+  const path = 'tests/fixtures/merchant-audit-v2.5-settled.json';
+  const good = cli(['audit', path, '--json']);
+  assert.equal(good.status, 0, good.stderr);
+  const sum = JSON.parse(good.stdout);
+  assert.equal(sum.fundedCents, sum.heldCents + sum.paidCents + sum.refundedCents);
+  const edited = readFileSync(path, 'utf8').replace(/"priceCents": ?\d+/, '"priceCents": 1');
+  const bad = cli(['audit', '-'], edited);
+  assert.equal(bad.status, 1);
+  assert.equal(bad.stdout, '');
+});
+
+test('usage mistakes exit 2, bad data exits 1, and neither prints a result', () => {
+  for (const args of [[], ['sell'], ['toString', 'x'], ['capacity'], ['capacity', example, '--stock', '1.5'], ['capacity', example, '--what'],
+    ['audit', example, '--hold', '5']]) {
+    const run = cli(args);
+    assert.equal(run.status, 2, args.join(' '));
+    assert.equal(run.stdout, '');
+  }
+  for (const args of [['capacity', 'missing.csv'], ['capacity', example, '--stock', '21'], ['audit', example]]) assert.equal(cli(args).status, 1);
+  assert.equal(cli(['--help']).status, 0);
+});
