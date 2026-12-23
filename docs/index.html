@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-APg3qqD0pz3Csi2wrpRI1H6Jl5KJo5zm68CB9B+sm0o='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-dQmAFYpDAFSPTWRai1VmmPoo/CPVuiBFw2JUFlJHv7I='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -5281,11 +5281,13 @@ function mountMerchant(main, photo) {
     const kind = button.dataset.sb;
     if (kind === 'next-step') {
       const step = nextStep(view);
-      if (step.shopper && step.shopper !== shopper) {
+      const otherShopper = step.shopper && step.shopper !== shopper;
+      if (otherShopper) {
         shopper = step.shopper;
         quote = null;
       }
-      openDesk(step.desk);
+      // Opening a desk clears its drafts, so stay put when it is already open.
+      if (otherShopper || step.desk !== desk) openDesk(step.desk);
       if (step.hours) {
         // Offer the shortest jump that ends the wait. The preview still has to be confirmed.
         by('sb-advance').value = step.hours;
@@ -5573,7 +5575,7 @@ function demandFromFile(text) {
   while (lines.length && !lines[0].trim()) lines.shift();
   // A header has words and no cell that starts like a number. Anything else,
   // such as 1e3 or a mistyped O, must reach validation instead of vanishing.
-  if (/\p{L}/u.test(lines[0]) && !lines[0].split(/[,;\t]/).some(cell => /^["'\s]*[-+.]?\d/.test(cell))) lines.shift();
+  if (lines.length && /\p{L}/u.test(lines[0]) && !lines[0].split(/[,;\t]/).some(cell => /^["'\s]*[-+.]?\d/.test(cell))) lines.shift();
   const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim()).join(',')).join('\n');
   readDemand(trace, total - lines.length);
   return trace;
