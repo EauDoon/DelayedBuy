@@ -1,14 +1,19 @@
 name: Simulator checks
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: simulator-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
   simulator:
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -22,6 +27,7 @@ jobs:
           python3 scripts/package_demo.py --standalone dist/delayedbuy-demo.html --pages dist/site
           cmp dist/delayedbuy-demo.html docs/index.html
           cmp dist/delayedbuy-demo.html downloads/delayedbuy-demo.html
+          node tests/ui-events.cjs dist/delayedbuy-demo.html
       - name: Exercise local browser journeys
         run: |
           python3 -m venv "$RUNNER_TEMP/simulator-qa"

@@ -362,7 +362,7 @@ function render() {
     return;
   }
   leaveReservation();
-  if (page === 'sandbox') { stopVisual = mountMerchant(main); return; }
+  if (page === 'sandbox') { stopVisual = mountMerchant(main, LAMP_PHOTO); return; }
   if (page === 'map') { stopVisual = mountRehearsalMap(main, id); return; }
   if (page === 'capacity') { mountCapacity(main); return; }
   if (page === 'report') { main.innerHTML = reportPage(reportChoice.basket, reportChoice.days, reportChoice.apr); return; }

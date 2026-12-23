@@ -19,7 +19,7 @@ STATIC = [ROOT / 'index.html', ROOT / '.nojekyll', *sorted((ROOT / 'core').glob(
           *sorted(p for p in (ROOT / 'ui').rglob('*') if p.is_file())]
 IMPORT = re.compile(r"^import\s*\{([\w,\s]+)\}\s*from\s*['\"]([^'\"]+)['\"];?", re.M)
 EXPORT = re.compile(r'^export (?:async )?function (\w+)\(', re.M)
-ASSET_TYPES = {'.svg': 'image/svg+xml', '.webp': 'image/webp'}
+ASSET_TYPES = {'.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2', '.txt': 'text/plain'}
 
 
 def embed_assets(text):
@@ -32,6 +32,8 @@ def embed_assets(text):
             raise ValueError(f'Unknown content type for {asset.name}')
         data = 'data:' + mime + ';base64,' + base64.b64encode(asset.read_bytes()).decode()
         text = text.replace(uri, data)
+        # Stylesheet URLs are relative to ui/.
+        text = text.replace("url('./assets/" + asset.name + "')", "url('" + data + "')")
     return text
 
 

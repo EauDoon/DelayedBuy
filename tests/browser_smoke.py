@@ -1,6 +1,7 @@
 """Local end-to-end checks. Run `python tests/browser_smoke.py` with Playwright and Chromium."""
 import argparse
 import hashlib
+import io
 import json
 import re
 import os
@@ -10,12 +11,15 @@ import sys
 import threading
 import time
 import traceback
-from contextlib import contextmanager
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from datetime import datetime, timezone
 from decimal import Decimal
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from importlib import import_module
 from importlib.metadata import version
+from multiprocessing import get_context
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
@@ -735,7 +739,7 @@ def queued_checkout_navigation(page, base):
     page.evaluate("() => { window.testLockHeld = false; navigator.locks.request('delayedbuy.sandbox.v1', () => new Promise(r => { window.testRelease = r; window.testLockHeld = true; })); }")
     page.wait_for_function('window.testLockHeld === true')
     page.locator('#checkout-form button[type=submit]').click()
-    page.locator('#primary-nav a[href="#merchant"]').click()
+    page.locator('.foot-nav a[href="#merchant"]').click()
     expect(page.locator('#rail-filter')).to_be_visible()
     page.evaluate('() => window.testRelease()')
     expect(page.locator('#rail-filter')).to_be_visible()
@@ -839,10 +843,27 @@ def reset_during_confirmation(page, base):
     return {'replacement_stayed_open': True, 'new_confirmation_closed_it_once': True}
 
 
+MERCHANT_JOURNEYS = ['merchant', 'merchant_recovery', 'merchant_returns', 'merchant_stocktake', 'merchant_shortage',
+                     'merchant_partial', 'merchant_return_requests', 'merchant_exchange', 'merchant_receiving',
+                     'merchant_receipt_correction', 'merchant_repricing', 'merchant_guide']
+
+
+def merchant_journey(name, standalone_path):
+    """Run one journey in its own process and hand back its output, so parallel logs stay readable."""
+    output, failure = io.StringIO(), None
+    with redirect_stdout(output):
+        try:
+            import_module(name + '_browser').run(standalone_path, static_site)
+        except Exception:
+            failure = traceback.format_exc(limit=6)
+    return name, output.getvalue(), failure
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--standalone', type=Path, help='Also exercise the downloaded single HTML file.')
     parser.add_argument('--screenshots', type=Path, help='Optionally save mobile and desktop home screenshots in this directory.')
+    parser.add_argument('--jobs', type=int, default=2, help='Merchant journeys to run at the same time (default 2).')
     args = parser.parse_args()
     if args.screenshots:
         args.screenshots.mkdir(exist_ok=True, parents=True)
@@ -850,7 +871,10 @@ def main():
     if not executable:
         raise SystemExit('Install Chromium or set CHROMIUM_BIN to its local executable.')
     standalone_path = args.standalone.resolve(strict=True) if args.standalone else None
-    with static_site(standalone_path) as base, sync_playwright() as playwright:
+    # The merchant journeys each own a browser profile and server, so they can share the wait with the cases below.
+    workers = ProcessPoolExecutor(args.jobs, mp_context=get_context('spawn')) if standalone_path else nullcontext()
+    with workers, static_site(standalone_path) as base, sync_playwright() as playwright:
+        pending = [workers.submit(merchant_journey, name, standalone_path) for name in MERCHANT_JOURNEYS] if standalone_path else []
         browser = playwright.chromium.launch(executable_path=executable, headless=True,
                 args=['--disable-background-networking', '--disable-component-update'])
         run = Run(browser, base)
@@ -860,6 +884,7 @@ def main():
         run.case('Merchant totals and event filters reconcile across rails', merchant_reconciliation)
         run.case('Paired merchant rehearsal', merchant_rehearsal)
         run.case('Capacity comparison, audit and export stay offline', capacity_journey, start_route='capacity')
+        run.case('Capacity charts agree with the audit, and a CSV file replaces the trace', capacity_charts, start_route='capacity')
         run.case('Keyboard navigation through checkout and confirmation', keyboard_flow)
         legacy_raw = json.dumps(v11_snapshot(), separators=(',', ':'))
         run.case('Saved v1.1 holds stay open across unlock and allow cancellation on both rails', saved_v11_decisions,
@@ -931,37 +956,24 @@ def main():
                 'scenario_download': loopback.cases[3], 'direct_file_reservation': file_mode.cases[1],
                 'reservation': loopback.cases[4], 'map': loopback.cases[5], 'file_static_map': file_mode.cases[2]}
         browser.close()
+        journeys = [job.result() for job in pending]
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     print(f'{passed}/{len(run.cases)} passed. Receipt: {OUTPUT}')
+    failed = False
+    for name, output, failure in journeys:
+        print(output, end='', flush=True)
+        if failure:
+            failed = True
+            print(f'FAILED {name}\n{failure}', file=sys.stderr, flush=True)
+    if failed:
+        return 1
     if args.standalone:
         standalone = report['standalone']
         required = ('loopback', 'without_storage', 'without_javascript', 'scenario_download', 'reservation', 'map', 'capacity_lab')
         direct = ('direct_file', 'direct_file_reservation', 'file_static_map')
         if any(standalone[key]['status'] == 'failed' for key in direct) or any(standalone[key]['status'] != 'passed' for key in required):
             return 1
-        from merchant_browser import run as merchant_browser
-        merchant_browser(standalone_path, static_site)
-        from merchant_recovery_browser import run as recovery_browser
-        recovery_browser(standalone_path, static_site)
-        from merchant_returns_browser import run as returns_browser
-        returns_browser(standalone_path, static_site)
-        from merchant_stocktake_browser import run as stocktake_browser
-        stocktake_browser(standalone_path, static_site)
-        from merchant_shortage_browser import run as shortage_browser
-        shortage_browser(standalone_path, static_site)
-        from merchant_partial_browser import run as partial_browser
-        partial_browser(standalone_path, static_site)
-        from merchant_return_requests_browser import run as request_browser
-        request_browser(standalone_path, static_site)
-        from merchant_exchange_browser import run as exchange_browser
-        exchange_browser(standalone_path, static_site)
-        from merchant_receiving_browser import run as receiving_browser
-        receiving_browser(standalone_path, static_site)
-        from merchant_receipt_correction_browser import run as correction_browser
-        correction_browser(standalone_path, static_site)
-        from merchant_repricing_browser import run as repricing_browser
-        repricing_browser(standalone_path, static_site)
     return 0 if passed == len(run.cases) else 1
 
 
@@ -1275,6 +1287,17 @@ def compare_unchanged_requests(page):
     with page.expect_download() as rerun:
         page.locator('#cap-download-comparison').click()
     assert Path(rerun.value.path()).read_bytes() == Path(revised.value.path()).read_bytes()
+
+    # Loading a CSV also abandons the offer and keeps the confirmed baseline.
+    compare.set_input_files(received.value.path())
+    expect(page.locator('#cap-use-current')).to_contain_text('2 stock')
+    page.locator('#cap-load').set_input_files({'name': 'bad.csv', 'mimeType': 'text/csv', 'buffer': b'0,30'})
+    expect(page.locator('#cap-message')).to_contain_text('The file was not loaded. Line 1')
+    expect(page.locator('#cap-choice')).to_be_empty()
+    expect(differences.get_by_text('25.0%', exact=True)).to_have_count(2)
+    page.locator('#cap-run').click()
+    expect(page.locator('#cap-message')).to_contain_text('Comparison updated')
+    expect(differences.get_by_text('25.0%', exact=True)).to_have_count(2)
 
     # Switching from Compare to Open abandons the offer. A rejected Open
     # must leave the last confirmed comparison available for download.
@@ -1770,6 +1793,25 @@ def capacity_journey(page, base):
     expect(page.locator('#cap-results')).to_be_empty()
     expect(page.locator('#cap-download')).to_be_disabled()
     return {'simulated_requests': 3, 'admission_delta': 1, 'invalid_input_export_blocked': True}
+
+
+def capacity_charts(page, base):
+    expect(page.locator('.cap-plot').nth(1).locator('h3')).to_contain_text('3 of 5 returned in time')
+    column = page.locator('.cap-curve button').nth(1)
+    expect(column).to_have_attribute('aria-label', re.compile('4 of 5 return .* 4 with a queue'))
+    column.click()
+    expect(page.locator('#cap-stock')).to_have_value('2')
+    expect(page.locator('.cap-curve button').nth(1)).to_be_focused()
+    csv = 'arrival,delay,wait\n0,30,0\n5,30,40\n'
+    page.locator('#cap-load').set_input_files({'name': 'demand.csv', 'mimeType': 'text/csv', 'buffer': csv.encode()})
+    expect(page.locator('#cap-trace')).to_have_value('0,30,0\n5,30,40')
+    expect(page.locator('#cap-preset')).to_have_value('custom')
+    expect(page.locator('.cap-plot').first.locator('li')).to_have_count(2)
+    page.locator('#cap-load').set_input_files({'name': 'bad.csv', 'mimeType': 'text/csv', 'buffer': b'0,30'})
+    expect(page.locator('#cap-message')).to_contain_text('The file was not loaded. Line 1')
+    expect(page.locator('#cap-trace')).to_have_value('0,30,0\n5,30,40')
+    expect(page.locator('.cap-plot').first.locator('li')).to_have_count(2)
+    return {'csv_requests': 2, 'refused_file_kept_study': True}
 
 
 def standalone_check(page, base):

@@ -1,110 +1,114 @@
-# DelayedBuy 2.9
+# DelayedBuy
 
-[Open the merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox) to try a cooling-off period for a fictional shop. Reserve a basket, advance the clock, then follow each unit and simulated SGD cent through purchase, cancellation or expiry. Two shoppers and one merchant share this browser’s database. No real money, customer details or orders are involved.
+**Rehearse a cooling-off period before you build one.** Reserve a shopper's basket at today's price, move the clock, and follow every unit and cent through purchase, cancellation or expiry. Then work out how much stock the pause needs.
 
-## Quick start
+[**Open the live demo**](https://eaudoon.github.io/DelayedBuy/#sandbox) · [Capacity lab](https://eaudoon.github.io/DelayedBuy/#capacity) · [Command line](#use-it-on-your-own-data) · [Guides](#guides)
 
-1. Open **Merchant sandbox → Operations**. The shop starts with one lamp, four trays and six mugs.
-2. In **Shop**, pick a shopper and quantities. **Review basket → Reserve basket** holds the units and demo funds together at the quoted prices.
-3. In **Operations**, advance the simulated clock past cooling. Return to **Shop → Complete purchase**, or cancel to release the goods and refund the hold. If left open until the deadline, the reservation expires.
-4. Open **Journal** to check stock, payments and refunds. Use **Download audit JSON** to keep a backup.
+[![Merchant sandbox after a reservation: SGD 270.00 is held, the lamp shows none available, and the next step is to move time forward](.github/assets/sandbox.png)](https://eaudoon.github.io/DelayedBuy/#sandbox)
 
-For offline use, [download the standalone HTML](https://github.com/EauDoon/DelayedBuy/raw/refs/heads/main/downloads/delayedbuy-demo.html). For reliable merchant storage, serve it or a checkout at a fixed loopback address:
+It runs in your browser with fictional goods and demo funds. There is no account, payment integration or telemetry, and your shop stays in your browser's own database.
 
-```sh
-python3 -m http.server 4173 --bind 127.0.0.1
-```
+## What you can do with it
 
-Open [the local shop](http://127.0.0.1:4173/#sandbox). Merchant writes need IndexedDB. Reopen the same browser profile at the same origin to resume.
+- **Show a team how a hold behaves.** Two shoppers and one merchant share a shop, so you can watch the last unit get reserved, released and sold.
+- **Test the awkward cases.** Price changes during a hold, short deliveries, damaged goods, stocktake shortages, returns and replacements all post to one journal that has to balance.
+- **Size the stock.** Load your own list of requests and see how many shoppers you turn away at each stock level, with and without a queue.
 
-## Run a shop
+## Two-minute tour
 
-| When you want to… | Where to go and what changes |
+1. Open the [merchant sandbox](https://eaudoon.github.io/DelayedBuy/#sandbox). The panel at the top always names the next step and takes you there.
+2. **Fill a basket**, review it, then reserve it. The units and the demo funds are held together at the quoted price.
+3. **Move time forward** past the cooling-off period. Complete the purchase, or cancel to release the goods and refund the hold. A reservation left open past its deadline expires.
+4. **Check the books.** Journal lists each posting and confirms that funded = held + paid + refunded. Download the audit JSON to keep a copy.
+
+## Size the stock
+
+![Capacity lab charts for eight requests: two units serve six shoppers without a queue and seven with one; four units serve everyone](.github/assets/capacity-lab.png)
+
+The [Capacity lab](https://eaudoon.github.io/DelayedBuy/#capacity) replays a list of requests twice: once turning shoppers away when stock runs out, once letting them queue. Each request is three whole numbers of minutes.
+
+| Column | Meaning |
 | --- | --- |
-| Change a price | **Operations → Reprice an item.** Review, then confirm. Existing reservations keep their quote. |
-| Receive a delivery | **Receiving.** Record the expected SKUs, then each packing slip. Accepted units enter stock; damaged units do not. A short-close records the reason without changing money or shelf balances. |
-| Correct a packing slip | **Receiving → Correct a packing slip.** Reclassify accepted and damaged units with a reason. The original slip and cash ledger remain intact; already sold or reserved units are protected. |
-| Count a shelf | **Operations → Physical stocktake.** Count sellable stock including reserved units. If an observation is below existing holds, open the shortage desk rather than posting the count. |
-| Resolve a shortage | **Operations → Shortage desk.** Report the count to pause the SKU; recount before reopening it. A shopper can wait, cancel, or buy the unpaused lines of a ready basket before expiry. |
-| Return or replace an item | **Shop → Request a return.** The merchant reviews each request in **Operations**. Accepted cash returns refund the receipt price. A same-SKU exchange writes off the defective item and issues a replacement without changing payment. |
+| Arrival | When the shopper asks for a unit |
+| Visit delay | How long after getting a unit they come back to decide |
+| Maximum wait | How long they will queue for a unit |
 
-The shopper can complete a reservation from the end of cooling until 24 hours later; at the deadline, expiry wins. In **Operations → Simulation clock**, choose 1, 24 or 48 hours to see which receipts would expire, what stock would be released and each refund at the original basket price. Only **Advance clock** changes the time. If another tab changes the journal before the jump is saved, review the updated preview and try again. The journal reconciles funded = held + paid + refunded.
+Paste rows, load a CSV, or start from [examples/weekend-requests.csv](examples/weekend-requests.csv). The [Capacity lab guide](guides/capacity-lab.md) covers minimum stock, baselines and sharing a study.
 
-In **Journal**, enter an exact, case-sensitive request ID to see its command and all associated postings without changing pages. Choose **Receipt ID** or **SKU** under **Find by** to see postings across commands, including the originating request IDs. Matching uses the exact case. Use **Older commands** or **Older postings** to inspect earlier activity. Each table moves independently. **Newer** returns toward the latest records. Reopening Journal shows the newest 50 commands and 100 postings. The JSON download always includes the entire history.
+## Use it on your own data
 
-### Recover a shop from an audit
-
-In a fresh profile, open **Journal → Recover a journal** and select a known audit file. Review the proposed balances before **Confirm restore**. A later backup can extend a matching history; an older or divergent one cannot replace local decisions. Validation proves consistency, not the author’s identity.
-
-The 2.9 sandbox reads merchant audit formats V2–V10 (up to 32 MiB). Each shop supports 100 catalog items, 12 lines per basket and 1,000 accepted commands. Earlier rehearsal and checkout saves remain in separate stores. Clearing the browser can erase a shop that was never exported.
-
-## Earlier rehearsals
-
-- [Rehearse the last unit](#rehearse-the-last-unit): one lamp, two shoppers and a 24-hour hold with nothing due.
-- [Read the rehearsal map](#read-the-rehearsal-map): trace the code behind each decision.
-- [Try the separate demo-funded checkout](#try-the-separate-demo-funded-checkout) or [compare the cost of waiting](#the-price-of-a-pause).
-
-### Rehearse the last unit
-
-Open the [one-lamp rehearsal](https://eaudoon.github.io/DelayedBuy/#reservation). Request the S$180 lamp as both shoppers. The merchant can accept only one at a time. Acceptance locks the price for 24 hours; a return visit, shopper cancellation, merchant release or expiry frees the unit. No purchase is created.
-
-### Read the rehearsal map
-
-The [interactive map](https://eaudoon.github.io/DelayedBuy/#map) links each module to its source, dependencies and demo view. Use the buttons to rotate or inspect the text view.
-
-### Try the separate demo-funded checkout
-
-In the [local demo](http://127.0.0.1:4173/), switch between the SGD card and USDC wallet, choose a waiting period, and create a demo hold. This older workflow reserves no stock and does not expire automatically. Only confirmation records a simulated purchase. Refunds return to the original funding source; SGD and USDC are not added together.
-
-### The price of a pause
-
-**Report** compares 64 modeled card-funded scenarios and a separate fixed card-versus-wallet example. **Capacity lab** compares FIFO queueing with rejecting arrivals when stock is allocated. Change the trace or hold window, then export or reopen the study; it does not affect the shop. Neither model estimates actual conversion or offers an investment return.
-
-Choose **Run with minimum stock** to replay the trace with enough units to allocate every request on arrival. This counts overlapping holds until return or expiry. A unit freed at the arrival minute is available immediately. If more than 20 units are needed, the lab shows the count without offering a run.
-
-When shoppers can wait, **Run with FIFO minimum** tries the smallest stock that allocates every request within its own wait limit. The lab shows the longest wait at that stock. If the two minimums match, use the immediate allocation button. If no stock up to 20 works, the lab says so. Allocation still allows a hold to expire.
-
-Choose **Run with minimum hold and stock for all returns** to see every FIFO visit return before expiry. The shortest hold is one minute longer than the longest visit delay. The lab finds the fewest units that also meet every wait limit. For example, a visit after ten minutes expires on a ten-minute hold and returns on an eleven-minute hold. If the plan needs more than 10,080 minutes or 20 units, the lab explains the limit. Set a baseline first to compare the changes.
-
-In **Policy comparison**, check which requests gain or lose a return visit with FIFO. The totals can be identical even when different requests get the unit. Use the request numbers in the audit to check the wait and allocation times.
-
-In **Capacity lab**, enter one request per line or paste three spreadsheet columns without a header. Use whole minutes for arrival, visit delay after allocation and maximum queue wait, in that order. Separate values with commas or tabs. The editor keeps your pasted rows, while downloaded studies use commas so earlier versions can reopen them.
-
-To compare two settings, choose **Use current as baseline**. Change the stock or hold window and choose **Compare policies**. The Saved column keeps the first setting in memory until you replace or clear it, change the requests, or leave the lab. Download the comparison to keep both studies.
-
-If you already have a study file, keep its request lines in order, run the second setting, then choose **Compare against a saved study or comparison** and select the file. For each policy, compare saved and current stock utilization, occupied and available unit-minutes, service counts and mean wait. Extra stock can lower utilization even when every request has the same outcome. The request table lists changes to outcomes, waits, units, allocation times and decision times. Choose a changed request or an audit request and press **Show in trace** to scroll to its current input line and select it. Request numbers follow input order even when another request arrives first. If two studies have different requests, the lab identifies the first mismatch and shows both values or which study is missing a request. If the saved study has that request, the message includes its complete input line. When just one mismatch remains, use **Show request … in trace** to select its current line. If a line is missing, you can append it manually. After manual edits, run **Compare policies** again and reselect the saved file.
-
-When several positions differ, expand **Review mismatched request positions** to see every saved and current line side by side. Choose a **Mismatched request** and press **Show in trace** to select its current line. The list omits requests missing from the current study. For long lists, scroll inside the table to keep the column labels in view. With the table focused, use End to reach the last row and Tab to move to the saved requests. An insertion or deletion can shift several later requests. You can still copy individual lines from **Saved requests in input order**.
-
-For one or more mismatches, **Use saved requests and compare** replaces the whole trace and reruns it with your current stock and hold window. A comparison file lets you choose Saved or Current as the baseline. **Undo trace replacement** brings back your original study until the next edit, rerun, file choice or clearing of the comparison.
-
-To compare two older exports, open one as the current study and select the other for comparison.
-
-Choose **Download comparison JSON** to give another planner both settings in one file. In a fresh Capacity lab, **Open a saved study or comparison** replays both studies and restores the request-by-request comparison. An incomplete or inconsistent file leaves the open study in place.
-
-To keep your own study open, use **Compare against a saved study or comparison** with the file you received. Both studies must replay and match your ordered requests. Choose **Saved** or **Current** by its stock and hold window. Your next comparison download pairs that choice with your own study.
-
-To try another setting against the same earlier study, change the stock or hold window and choose **Compare policies**. The table and the next comparison download use the revised settings. **Clear comparison** keeps the current study open. Spacing changes and corrected typos keep the earlier study when the requests and their order still match. Invalid inputs hide the results and disable export. Running a changed request list or choosing a preset clears the comparison.
-
-## What's here
-
-- `index.html`, `ui/` and `core/`: static app, interfaces, lamp illustration and ledgers. No external telemetry or payment integrations.
-- `economics/`: illustrative assumptions, fixtures and tests.
-- `tests/` and `scripts/package_demo.py`: browser checks and packaging. GitHub Pages uses `docs/index.html`; the download is the same standalone build.
-
-## Verify and package
+The same engine runs from a terminal. You need [Node.js](https://nodejs.org) 20 or later. There is nothing to install.
 
 ```sh
-node --test tests/*.test.mjs
-python3 -m unittest discover -s economics -v
-python3 scripts/build_report_data.py
-git diff --exit-code -- ui/report-data.mjs
-stage=$(mktemp -d)
-python3 scripts/package_demo.py --standalone "$stage/delayedbuy-demo.html" --pages "$stage/site"
-cmp "$stage/delayedbuy-demo.html" docs/index.html
-cmp "$stage/delayedbuy-demo.html" downloads/delayedbuy-demo.html
-node tests/ui-events.cjs "$stage/delayedbuy-demo.html"
-python3 tests/browser_smoke.py --standalone "$stage/delayedbuy-demo.html"
+git clone https://github.com/EauDoon/DelayedBuy.git
+cd DelayedBuy
+node bin/delayedbuy.mjs capacity examples/weekend-requests.csv --stock 2 --hold 1440
 ```
 
-Browser checks use Python Playwright and Chromium. Set `CHROMIUM_BIN` if necessary. The app and core tests need only standard Node and Python. See the [v1.0 baseline](https://github.com/EauDoon/DelayedBuy/tree/818fedf9ec625a8cb9513f318a713c38789df7e7) or the [versioned operator examples and test commands](https://github.com/EauDoon/DelayedBuy/blob/c5b23c34bc5b69dbedbd1a08d1ef06a67becbcf4/README.md#run-a-shop) for the detailed fixture walkthroughs. These are rehearsals, not evidence of payment settlement or customer demand.
+```text
+8 requests, 2 units in stock, 1440 minute hold
+
+Policy               Allocated  Returned  Expired  Unserved  Mean wait (min)  Utilization
+Turn away when full          6         6        0         2              0.0        66.4%
+Shoppers may queue           7         7        0         1             12.9        68.0%
+```
+
+The full output adds a table by stock level and the fewest units that serve everyone. Other commands:
+
+```sh
+node bin/delayedbuy.mjs capacity requests.csv --json    # full study as JSON
+node bin/delayedbuy.mjs audit shop-audit.json           # replay a sandbox audit and check that it balances
+```
+
+`audit` exits with 0 when the books balance, 1 when the file does not replay or balance, and 2 for a usage error, so it works in a script.
+
+From JavaScript, import the modules directly. They are pure functions with no dependencies.
+
+```js
+import { compareCapacity, capacityPlan } from './core/capacity.mjs';
+
+const study = compareCapacity('0,120,0\n0,60,180\n15,600,30', 1, 1440); // requests, stock, hold
+study.fifo.returns;    // 2 shoppers come back in time when they may queue
+capacityPlan(study);   // fewest units that serve everyone: 3
+```
+
+## Run it offline
+
+Fetch the single-file build and open it. Everything is inside it, fonts and images included.
+
+```sh
+curl -L -o delayedbuy.html https://github.com/EauDoon/DelayedBuy/raw/refs/heads/main/downloads/delayedbuy-demo.html
+```
+
+The merchant sandbox saves to IndexedDB, which browsers tie to an address. For a shop you want to come back to, serve a checkout at a fixed one with `npm start` and open <http://127.0.0.1:4173/#sandbox>.
+
+## Guides
+
+- [Run the merchant shop](guides/merchant-shop.md): prices, deliveries, stocktakes, shortages, returns, and recovery from an audit file.
+- [Capacity lab](guides/capacity-lab.md): minimum stock, baselines, comparisons and shared studies.
+- [Earlier rehearsals](guides/rehearsals.md): the one-lamp reservation, the demo-funded checkout, the rehearsal map and the cost report.
+- [Changelog](CHANGELOG.md)
+
+## Limits
+
+This is a rehearsal. It does not take payments, settle funds or measure customer demand, and the cost report uses illustrative assumptions. A shop holds up to 100 catalog items, 12 lines per basket and 1,000 commands. The Capacity lab takes up to 200 requests, 20 units and a hold of up to 10,080 minutes (seven days). Clearing browser data erases a shop you have not exported.
+
+## Develop
+
+```sh
+npm start              # serve the app at http://127.0.0.1:4173
+npm test               # core, packaging and economics tests
+npm run build          # rebuild docs/index.html and the offline download
+npm run test:browser   # drive the built page in Chromium
+```
+
+The app is plain HTML, CSS and ES modules. The tests need Node.js and Python 3. The browser tests also need [Playwright for Python](https://playwright.dev/python/); set `CHROMIUM_BIN` to use a browser you already have.
+
+| Path | Contents |
+| --- | --- |
+| `core/` | Ledgers, reservation rules and the capacity engine, as pure functions |
+| `ui/`, `index.html` | The app |
+| `bin/` | Command line tool |
+| `economics/` | Assumptions, fixtures and tests behind the report |
+| `tests/`, `scripts/` | Unit and browser tests, and the packager |
+| `docs/`, `downloads/` | Built output. GitHub Pages serves `docs/`. Run `npm run build` instead of editing it. |
