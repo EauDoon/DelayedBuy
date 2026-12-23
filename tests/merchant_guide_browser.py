@@ -54,6 +54,11 @@ def run(standalone, static_site):
         expect(page.locator("#sb-advance")).to_have_value("24")
         expect(page.locator("#sb-time-desk")).to_be_in_viewport()
         expect(page.locator("#sb-now")).to_contain_text("12 Jan 2026")  # The guide never moves time itself.
+        # Using the guide inside the open desk keeps unfinished work.
+        reason = page.locator("#sb-inventory").get_by_label("Reason")
+        reason.fill("Shelf recount")
+        go.click()
+        expect(reason).to_have_value("Shelf recount")
         page.get_by_role("button", name="Advance clock").click()
 
         expect(guide).to_contain_text("can now buy the basket")

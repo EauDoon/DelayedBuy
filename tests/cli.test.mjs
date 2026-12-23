@@ -13,6 +13,7 @@ test('spreadsheet exports with a header, BOM, semicolons or tabs load as the sam
     assert.equal(demandFromFile(text), trace);
   assert.throws(() => demandFromFile('arrival,delay,wait'), /Enter 1/);
   assert.equal(demandFromFile('到达,延迟,等待\n0,10,0\n1,5,20'), trace);
+  for (const empty of ['', '\n\n', '\uFEFF']) assert.throws(() => demandFromFile(empty), /Enter 1/);
   // A mistyped first request is an error, never a header.
   for (const row of ['1e3,5,0', 'O,120,0', '"0",x,0', '-5m,1,0'])
     assert.throws(() => demandFromFile(row + '\n0,10,0'), /^Error: Line 1: /, row);

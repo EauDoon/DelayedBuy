@@ -1417,11 +1417,13 @@ export function mountMerchant(main, photo) {
     const kind = button.dataset.sb;
     if (kind === 'next-step') {
       const step = nextStep(view);
-      if (step.shopper && step.shopper !== shopper) {
+      const otherShopper = step.shopper && step.shopper !== shopper;
+      if (otherShopper) {
         shopper = step.shopper;
         quote = null;
       }
-      openDesk(step.desk);
+      // Opening a desk clears its drafts, so stay put when it is already open.
+      if (otherShopper || step.desk !== desk) openDesk(step.desk);
       if (step.hours) {
         // Offer the shortest jump that ends the wait. The preview still has to be confirmed.
         by('sb-advance').value = step.hours;

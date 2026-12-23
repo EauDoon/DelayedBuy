@@ -33,7 +33,7 @@ export function demandFromFile(text) {
   while (lines.length && !lines[0].trim()) lines.shift();
   // A header has words and no cell that starts like a number. Anything else,
   // such as 1e3 or a mistyped O, must reach validation instead of vanishing.
-  if (/\p{L}/u.test(lines[0]) && !lines[0].split(/[,;\t]/).some(cell => /^["'\s]*[-+.]?\d/.test(cell))) lines.shift();
+  if (lines.length && /\p{L}/u.test(lines[0]) && !lines[0].split(/[,;\t]/).some(cell => /^["'\s]*[-+.]?\d/.test(cell))) lines.shift();
   const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim()).join(',')).join('\n');
   readDemand(trace, total - lines.length);
   return trace;
