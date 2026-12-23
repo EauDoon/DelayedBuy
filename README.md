@@ -30,7 +30,7 @@ Open [the local shop](http://127.0.0.1:4173/#sandbox). Merchant writes need Inde
 
 The shopper can complete a reservation from the end of cooling until 24 hours later; at the deadline, expiry wins. In **Operations → Simulation clock**, choose 1, 24 or 48 hours to see which receipts would expire, what stock would be released and each refund at the original basket price. Only **Advance clock** changes the time. If another tab changes the journal before the jump is saved, review the updated preview and try again. The journal reconciles funded = held + paid + refunded.
 
-In **Journal**, enter an exact, case-sensitive request ID to see its command and all associated postings without changing pages. Use **Older commands** or **Older postings** to inspect earlier activity. Each table moves independently. **Newer** returns toward the latest records. Reopening Journal shows the newest 50 commands and 100 postings. The JSON download always includes the entire history.
+In **Journal**, enter an exact, case-sensitive request ID to see its command and all associated postings without changing pages. Choose **Receipt ID** or **SKU** under **Find by** to see postings across commands, including the originating request IDs. Matching uses the exact case. Use **Older commands** or **Older postings** to inspect earlier activity. Each table moves independently. **Newer** returns toward the latest records. Reopening Journal shows the newest 50 commands and 100 postings. The JSON download always includes the entire history.
 
 ### Recover a shop from an audit
 
