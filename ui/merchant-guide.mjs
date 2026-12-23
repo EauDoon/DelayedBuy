@@ -3,7 +3,7 @@
 export function nextStep(view) {
   const claim = view.orders.flatMap(o => o.returnRequests ?? []).find(r => r.status === 'pending');
   if (claim) return { stage: 2, desk: 'Operations', target: 'sb-return-queue', label: 'Answer the shopper',
-    text: 'Shopper ' + claim.shopper + ' has asked to return ' + claim.quantity + ' × ' + claim.sku + '. Accept or reject it.' };
+    text: 'Shopper ' + claim.shopper + ' has asked to ' + (claim.remedy === 'exchange' ? 'replace ' : 'return ') + claim.quantity + ' × ' + claim.sku + '. Accept or reject it.' };
 
   const paused = new Set(view.catalog.filter(p => p.shortageCaseId).map(p => p.sku));
   const open = view.orders.filter(o => o.status === 'ready' || o.status === 'cooling').sort((a, b) => a.expiresAt - b.expiresAt);
