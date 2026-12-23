@@ -194,10 +194,10 @@ function catalogItem(p, quantity, photo) {
   return '<li class="sb-item"><span class="sb-thumb">' + (photo && p.sku === 'ARC' ?
       '<img src="' + photo + '" width="1254" height="1254" alt="">' : icon(symbol, 30)) + '</span>' +
     '<div class="sb-item-copy"><strong>' + name + '</strong><small>' + sku + '</small></div>' +
-    '<div class="sb-item-price"><strong>' + money(p.priceCents) + '</strong><small' + (p.available > 0 ? '' : ' class="sb-out"') + '>' + stock + '</small></div>' +
+    '<div class="sb-item-buy"><div class="sb-item-price"><strong>' + money(p.priceCents) + '</strong><small' + (p.available > 0 ? '' : ' class="sb-out"') + '>' + stock + '</small></div>' +
     '<div class="sb-stepper">' + step(-1, 'Remove', 'minus') + '<input id="sb-qty-' + sku + '" data-quantity="' + sku +
     '" aria-label="Quantity for ' + name + '" type="number" inputmode="numeric" min="0" max="99" step="1" value="' + esc(quantity) + '">' +
-    step(1, 'Add', 'plus') + '</div></li>';
+    step(1, 'Add', 'plus') + '</div></div></li>';
 }
 function basketTotal(view, basket) {
   let units = 0, cents = 0;

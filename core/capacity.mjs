@@ -5,13 +5,13 @@ import { parseAuditJson, sameValue } from './audit-json.mjs';
 function integer(value, min, max, label) {
   if (!Number.isSafeInteger(value) || value < min || value > max) throw Error(label + ' must be an integer between ' + min + ' and ' + max + '.');
 }
-export function readDemand(text) {
+export function readDemand(text, linesBefore = 0) {
   if (typeof text !== 'string' || text.length > 12000) throw Error('Trace must be at most 12,000 characters.');
   const trimmed = text.trim();
   const lines = trimmed.split(/\r?\n/);
   if (!trimmed || lines.length > 200) throw Error('Enter 1–200 request lines.');
   // Leading blank lines count in the editor, but never change saved request IDs.
-  const firstLine = text.slice(0, text.indexOf(trimmed)).split('\n').length;
+  const firstLine = linesBefore + text.slice(0, text.indexOf(trimmed)).split('\n').length;
   return lines.map((line, i) => {
     const location = 'Line ' + (firstLine + i) + ': ';
     const parts = line.split(',').map(v => v.trim());
@@ -27,10 +27,15 @@ export function readDemand(text) {
 // commas, semicolons or tabs between columns. Validation stays in readDemand.
 export function demandFromFile(text) {
   if (typeof text !== 'string') throw Error('Choose a text file with one request per line.');
-  const lines = text.replace(/^\uFEFF/, '').trim().split(/\r?\n/);
-  if (/[a-z]/i.test(lines[0])) lines.shift();
+  const lines = text.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/);
+  // Errors name the line in the file, so count every row skipped here.
+  const total = lines.length;
+  while (lines.length && !lines[0].trim()) lines.shift();
+  // A header has words and no cell that starts like a number. Anything else,
+  // such as 1e3 or a mistyped O, must reach validation instead of vanishing.
+  if (/\p{L}/u.test(lines[0]) && !lines[0].split(/[,;\t]/).some(cell => /^["'\s]*[-+.]?\d/.test(cell))) lines.shift();
   const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim()).join(',')).join('\n');
-  readDemand(trace);
+  readDemand(trace, total - lines.length);
   return trace;
 }
 export function runCapacity(trace, units, window, queue) {
