@@ -155,6 +155,16 @@ def run(standalone, static_site, original=None):
             if key == 'delivery-1':
                 expect(result.locator('tbody tr')).to_have_count(1)
                 expect(result).to_contain_text('MUG')
+        tab.locator('#sb-find-by').select_option('sku')
+        expect(result).to_be_empty()
+        tab.get_by_label('Exact SKU').fill('MUG')
+        button(tab, 'Find postings').click()
+        expected = [row['seq'] for row in packet['entries'] if row.get('sku') == 'MUG']
+        assert len(expected) > 100
+        expect(result.locator('tbody tr').first.locator('td').nth(3)).to_have_text('—')
+        assert list(map(int, result.locator('tbody tr td:first-child').all_text_contents())) == expected
+        tab.locator('#sb-find-by').select_option('request')
+        expect(result).to_be_empty()
         for name, label, count in [('commands', 'Sequence', 105), ('postings', 'Entry', 108)]:
             table = tab.get_by_role('region', name=label + ' table', exact=True)
             numbers = table.locator('tbody tr td:first-child')
