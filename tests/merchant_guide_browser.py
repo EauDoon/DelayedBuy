@@ -21,6 +21,19 @@ def run(standalone, static_site):
         for control in page.locator(".sb-stepper").all():
             box = control.bounding_box()
             assert box["x"] >= 0 and box["x"] + box["width"] <= 320, box
+        # The controls also leave the price and stock text uncovered on every phone width.
+        for width in (320, 360, 390, 640):
+            page.set_viewport_size({"width": width, "height": 640})
+            covered = page.locator(".sb-item").evaluate_all("""items => items.flatMap(item => {
+              const stepper = item.querySelector('.sb-stepper').getBoundingClientRect();
+              return [...item.querySelectorAll('.sb-item-price > *')].filter(text => {
+                const range = document.createRange(); range.selectNodeContents(text);
+                const box = range.getBoundingClientRect();
+                return box.right > stepper.left && box.left < stepper.right && box.bottom > stepper.top && box.top < stepper.bottom;
+              }).map(text => text.textContent);
+            })""")
+            assert not covered, (width, covered)
+        page.set_viewport_size({"width": 320, "height": 640})
         go.click()
         expect(page.locator("#sb-qty-ARC")).to_be_focused()
         total = page.locator("#sb-basket-total")

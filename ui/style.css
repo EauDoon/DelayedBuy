@@ -2363,6 +2363,7 @@ dialog::backdrop {
 .sb-item-copy { overflow-wrap: anywhere; }
 .sb-item small { font-size: .82rem; color: #665f57; }
 .sb-item .sb-out { color: #8d2c1b; font-weight: 600; }
+.sb-item-buy { display: contents; }
 .sb-item-price { font-variant-numeric: tabular-nums; }
 .sb-stepper { display: inline-flex; border: 1px solid #928c85; border-radius: 8px; background: white; }
 .sb-stepper button { display: grid; place-items: center; width: 44px; min-height: 44px; border: 0; background: none; border-radius: 7px; }
@@ -2386,7 +2387,7 @@ dialog::backdrop {
   .sb-item-copy { grid-column: 2 / -1; }
   .sb-item-copy small { display: inline; }
   .sb-item-copy strong { display: inline; margin-right: .5rem; }
-  .sb-item-price { grid-column: 2; }
+  .sb-item-buy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; grid-column: 2 / -1; }
   .sb-basket-bar .btn { width: 100%; }
 }
 .sb-figure { white-space: nowrap; font-variant-numeric: tabular-nums; }

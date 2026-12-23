@@ -446,7 +446,10 @@ export function mountCapacity(main) {
   by('load').onchange = async () => {
     const file = by('load').files[0];
     if (!file) return;
+    const interrupted = pendingBaseline;
     const ticket = invalidateChoice();
+    // Loading a file ends a pending choice, but keeps the baseline it would have replaced.
+    if (interrupted && packet) showDifferences(interrupted, packet, compareStudyOutcomes(interrupted, packet));
     const before = trace.value;
     try {
       if (file.size > 48_000) throw new Error('Choose a CSV file with at most 200 requests.');

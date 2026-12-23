@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-thkL0ruLGq/oSROXgdZGnVFfvMWSsue98xqZHjUiZG0='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-APg3qqD0pz3Csi2wrpRI1H6Jl5KJo5zm68CB9B+sm0o='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -2377,6 +2377,7 @@ dialog::backdrop {
 .sb-item-copy { overflow-wrap: anywhere; }
 .sb-item small { font-size: .82rem; color: #665f57; }
 .sb-item .sb-out { color: #8d2c1b; font-weight: 600; }
+.sb-item-buy { display: contents; }
 .sb-item-price { font-variant-numeric: tabular-nums; }
 .sb-stepper { display: inline-flex; border: 1px solid #928c85; border-radius: 8px; background: white; }
 .sb-stepper button { display: grid; place-items: center; width: 44px; min-height: 44px; border: 0; background: none; border-radius: 7px; }
@@ -2400,7 +2401,7 @@ dialog::backdrop {
   .sb-item-copy { grid-column: 2 / -1; }
   .sb-item-copy small { display: inline; }
   .sb-item-copy strong { display: inline; margin-right: .5rem; }
-  .sb-item-price { grid-column: 2; }
+  .sb-item-buy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; grid-column: 2 / -1; }
   .sb-basket-bar .btn { width: 100%; }
 }
 .sb-figure { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -4057,10 +4058,10 @@ function catalogItem(p, quantity, photo) {
   return '<li class="sb-item"><span class="sb-thumb">' + (photo && p.sku === 'ARC' ?
       '<img src="' + photo + '" width="1254" height="1254" alt="">' : icon(symbol, 30)) + '</span>' +
     '<div class="sb-item-copy"><strong>' + name + '</strong><small>' + sku + '</small></div>' +
-    '<div class="sb-item-price"><strong>' + money(p.priceCents) + '</strong><small' + (p.available > 0 ? '' : ' class="sb-out"') + '>' + stock + '</small></div>' +
+    '<div class="sb-item-buy"><div class="sb-item-price"><strong>' + money(p.priceCents) + '</strong><small' + (p.available > 0 ? '' : ' class="sb-out"') + '>' + stock + '</small></div>' +
     '<div class="sb-stepper">' + step(-1, 'Remove', 'minus') + '<input id="sb-qty-' + sku + '" data-quantity="' + sku +
     '" aria-label="Quantity for ' + name + '" type="number" inputmode="numeric" min="0" max="99" step="1" value="' + esc(quantity) + '">' +
-    step(1, 'Add', 'plus') + '</div></li>';
+    step(1, 'Add', 'plus') + '</div></div></li>';
 }
 function basketTotal(view, basket) {
   let units = 0, cents = 0;
@@ -5544,13 +5545,13 @@ const { parseAuditJson, sameValue } = demoModule1;
 function integer(value, min, max, label) {
   if (!Number.isSafeInteger(value) || value < min || value > max) throw Error(label + ' must be an integer between ' + min + ' and ' + max + '.');
 }
-function readDemand(text) {
+function readDemand(text, linesBefore = 0) {
   if (typeof text !== 'string' || text.length > 12000) throw Error('Trace must be at most 12,000 characters.');
   const trimmed = text.trim();
   const lines = trimmed.split(/\r?\n/);
   if (!trimmed || lines.length > 200) throw Error('Enter 1–200 request lines.');
   // Leading blank lines count in the editor, but never change saved request IDs.
-  const firstLine = text.slice(0, text.indexOf(trimmed)).split('\n').length;
+  const firstLine = linesBefore + text.slice(0, text.indexOf(trimmed)).split('\n').length;
   return lines.map((line, i) => {
     const location = 'Line ' + (firstLine + i) + ': ';
     const parts = line.split(',').map(v => v.trim());
@@ -5566,10 +5567,15 @@ function readDemand(text) {
 // commas, semicolons or tabs between columns. Validation stays in readDemand.
 function demandFromFile(text) {
   if (typeof text !== 'string') throw Error('Choose a text file with one request per line.');
-  const lines = text.replace(/^\uFEFF/, '').trim().split(/\r?\n/);
-  if (/[a-z]/i.test(lines[0])) lines.shift();
+  const lines = text.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/);
+  // Errors name the line in the file, so count every row skipped here.
+  const total = lines.length;
+  while (lines.length && !lines[0].trim()) lines.shift();
+  // A header has words and no cell that starts like a number. Anything else,
+  // such as 1e3 or a mistyped O, must reach validation instead of vanishing.
+  if (/\p{L}/u.test(lines[0]) && !lines[0].split(/[,;\t]/).some(cell => /^["'\s]*[-+.]?\d/.test(cell))) lines.shift();
   const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim()).join(',')).join('\n');
-  readDemand(trace);
+  readDemand(trace, total - lines.length);
   return trace;
 }
 function runCapacity(trace, units, window, queue) {
@@ -6253,7 +6259,10 @@ function mountCapacity(main) {
   by('load').onchange = async () => {
     const file = by('load').files[0];
     if (!file) return;
+    const interrupted = pendingBaseline;
     const ticket = invalidateChoice();
+    // Loading a file ends a pending choice, but keeps the baseline it would have replaced.
+    if (interrupted && packet) showDifferences(interrupted, packet, compareStudyOutcomes(interrupted, packet));
     const before = trace.value;
     try {
       if (file.size > 48_000) throw new Error('Choose a CSV file with at most 200 requests.');
