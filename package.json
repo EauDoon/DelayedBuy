@@ -1,0 +1,24 @@
+{
+  "name": "delayedbuy",
+  "version": "2.10.0",
+  "private": true,
+  "description": "Rehearse a cooling-off period: reserve stock, move the clock, reconcile every unit and cent, and plan capacity.",
+  "homepage": "https://eaudoon.github.io/DelayedBuy/",
+  "repository": { "type": "git", "url": "git+https://github.com/EauDoon/DelayedBuy.git" },
+  "engines": { "node": ">=20" },
+  "bin": { "delayedbuy": "bin/delayedbuy.mjs" },
+  "exports": {
+    "./capacity": "./core/capacity.mjs",
+    "./merchant": "./core/merchant.mjs",
+    "./recovery": "./core/recovery.mjs",
+    "./ledger": "./core/ledger.mjs",
+    "./reservation": "./core/reservation.mjs"
+  },
+  "files": ["bin/", "core/", "examples/"],
+  "scripts": {
+    "start": "python3 -m http.server 4173 --bind 127.0.0.1",
+    "test": "node --test tests/*.test.mjs && python3 -m unittest discover -s economics",
+    "test:browser": "python3 tests/browser_smoke.py --standalone downloads/delayedbuy-demo.html",
+    "build": "python3 scripts/build_report_data.py && python3 scripts/package_demo.py --standalone docs/index.html && python3 scripts/package_demo.py --standalone downloads/delayedbuy-demo.html"
+  }
+}

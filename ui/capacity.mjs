@@ -1,4 +1,6 @@
-import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, fifoStock, immediateStock, sameDemand } from '../core/capacity.mjs';
+import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, capacityPlan, demandFromFile, sameDemand, stockCurve } from '../core/capacity.mjs';
+import { stockFigure, timelineFigure } from './capacity-charts.mjs';
+import { icon } from './icons.js';
 
 const presets = {
   rush:'0,120,0\n0,60,180\n15,600,30\n90,120,180\n120,40,60',
@@ -77,14 +79,33 @@ function downloadJson(file, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function mountCapacity(main) {
-  main.innerHTML = '<div class="frame workspace"><a class="backlink" href="#reservation">← 24-hour rehearsal</a><div class="kicker">Offline / Planning lab</div><h1>Plan stock for a pause.</h1><p class="intro">What changes when shoppers may wait for a unit? Replay a fictional arrival trace under two allocation policies. No checkout, inventory change or sales forecast.</p>'+
-  '<section class="panel"><h2>Design a rehearsal</h2><label>Demand preset <select id="cap-preset"><option value="rush">Morning rush</option><option value="staggered">Staggered visits</option><option value="expiry">Expiry pressure</option><option value="custom" disabled>Custom trace</option></select></label>'+
-  '<p><label>Stock units <input id="cap-stock" type="number" min="1" max="20" value="1"></label> <label>Hold window (minutes) <input id="cap-window" type="number" min="1" max="10080" value="1440"></label></p>'+
-  '<label for="cap-trace">One request per line: arrival, visit delay after allocation, maximum queue wait (all in minutes)</label><textarea id="cap-trace" rows="6" cols="32" aria-describedby="cap-trace-help"></textarea><p id="cap-trace-help">Enter comma-separated values or paste three spreadsheet columns without a header. Saved studies use commas.</p>'+
-  '<p><button class="btn orange" type="button" id="cap-run">Compare policies</button> <button class="btn outline" type="button" id="cap-pin" aria-describedby="cap-pin-help">Use current as baseline</button> <button class="btn outline" type="button" id="cap-download">Download study JSON</button></p>'+
-  '<p id="cap-pin-help">Keep these results in this tab as the Saved study. Then change stock or the hold window and compare again. Choosing a new baseline replaces the previous one.</p>'+
-  '<label for="cap-open">Open a saved study or comparison</label> <input id="cap-open" type="file" accept=".json,application/json" aria-describedby="cap-open-help"><p id="cap-open-help">A comparison restores both studies and their differences. Its file stays on this device.</p>'+
-  '<label for="cap-compare">Compare against a saved study or comparison</label> <input id="cap-compare" type="file" accept=".json,application/json" aria-describedby="cap-compare-help"><p id="cap-compare-help">Use the same requests in the same order. For a comparison file, choose either study to compare with your open results.</p><p role="status" id="cap-message"></p><div id="cap-choice" role="group" aria-labelledby="cap-message"></div></section><div id="cap-differences"></div><div id="cap-results"></div></div>';
+  main.innerHTML = `<div class="frame workspace cap-page"><a class="backlink" href="#reservation">${icon('back', 15)} 24-hour rehearsal</a>
+    <h1>Plan stock for a pause.</h1>
+    <p class="intro">How many units does a cooling-off period need? Replay a list of requests twice: once turning shoppers away when stock runs out, once letting them queue. Use the examples or your own data.</p>
+    <section class="panel cap-setup"><h2>Your scenario</h2>
+      <div class="cap-form">
+        <div class="cap-settings">
+          <label>Demand preset <select id="cap-preset"><option value="rush">Morning rush</option><option value="staggered">Staggered visits</option><option value="expiry">Expiry pressure</option><option value="custom" disabled>Custom trace</option></select></label>
+          <label>Stock units <input id="cap-stock" type="number" min="1" max="20" value="1"></label>
+          <label>Hold window (minutes) <input id="cap-window" type="number" min="1" max="10080" value="1440"></label>
+        </div>
+        <div class="cap-trace-field">
+          <label for="cap-trace">Requests, one per line</label>
+          <p id="cap-trace-help" class="help">Arrival, visit delay after allocation, maximum queue wait. Whole minutes, separated by commas or pasted from three spreadsheet columns.</p>
+          <textarea id="cap-trace" rows="7" cols="32" spellcheck="false" aria-describedby="cap-trace-help"></textarea>
+          <label for="cap-load" class="cap-load">Or load a CSV file <input id="cap-load" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain"></label>
+        </div>
+      </div>
+      <div class="action-row"><button class="btn orange" type="button" id="cap-run">Compare policies</button>
+        <button class="btn outline" type="button" id="cap-pin" aria-describedby="cap-pin-help">Use current as baseline</button>
+        <button class="btn outline" type="button" id="cap-download">Download study JSON</button></div>
+      <p id="cap-pin-help" class="help">A baseline keeps these results in this tab as the Saved study. Then change stock or the hold window and compare again.</p>
+      <p role="status" id="cap-message"></p><div id="cap-choice" role="group" aria-labelledby="cap-message"></div>
+      <div class="cap-files">
+        <div><label for="cap-open">Open a saved study or comparison</label><input id="cap-open" type="file" accept=".json,application/json" aria-describedby="cap-open-help"><p id="cap-open-help" class="help">A comparison restores both studies and their differences. Files stay on this device.</p></div>
+        <div><label for="cap-compare">Compare against a saved study or comparison</label><input id="cap-compare" type="file" accept=".json,application/json" aria-describedby="cap-compare-help"><p id="cap-compare-help" class="help">Use the same requests in the same order. From a comparison file, choose either study.</p></div>
+      </div></section>
+    <div id="cap-differences"></div><div id="cap-results"></div></div>`;
   const by=id=>main.querySelector('#cap-'+id);
   const trace=by('trace');trace.value=presets.rush;
   const open = by('open');
@@ -118,7 +139,7 @@ export function mountCapacity(main) {
         measure.rows = 1;
         Object.assign(measure.style, {
           position:'fixed', visibility:'hidden', overflow:'hidden',
-          border:'0', boxSizing:'border-box', width:trace.clientWidth + 'px'
+          border:'0', minHeight:'0', boxSizing:'border-box', width:trace.clientWidth + 'px'
         });
         measure.value = trace.value.slice(0, start) + '0';
         trace.after(measure);
@@ -136,40 +157,36 @@ export function mountCapacity(main) {
     by('pin').disabled = false;
     const count = study.direct.rows.length;
     by('message').textContent = prefix + count + (count === 1 ? ' simulated request compared.' : ' simulated requests compared.');
-    const peak = immediateStock(study);
+    const { immediate: peak, fifo: queued, returns: { window: returnWindow, units: returnUnits } } = capacityPlan(study);
     const replay = peak > 20 ? ' This exceeds the lab limit of 20 units.'
       : peak === study.units ? ' This is the current stock.'
       : ' <button type="button" class="btn outline" id="cap-use-peak">Run with minimum stock</button>';
-    const queued = fifoStock(study);
     const queuePlan = !queued ? 'Even with FIFO, no stock from 1 to 20 units allocates every request within its wait limit.'
       : 'Minimum stock with FIFO to allocate every request within its wait limit: '+queued.units+
         (queued.units === 1 ? ' unit.' : ' units.')+' Longest wait: '+queued.longestWait+' min.'+
         (queued.units === study.units ? ' This is the current stock.'
           : queued.units === peak ? ' Same as immediate allocation.'
           : ' <button type="button" class="btn outline" id="cap-use-fifo">Run with FIFO minimum</button>');
-    // A visit on the deadline expires. Once all visits fit, longer holds
-    // cannot change occupancy, so the FIFO minimum also minimizes stock.
-    const returnWindow = Math.max(...study.direct.rows.map(r => r.need)) + 1;
-    const returns = returnWindow > 10080 ? null : study.window >= returnWindow
-      ? queued : fifoStock({trace: study.trace, window: returnWindow});
-    const returnPlan = returnWindow > 10080
+    const returnPlan = !returnWindow
       ? 'A visit after 10,080 minutes needs a hold of 10,081 minutes. That exceeds the lab limit.'
-      : !returns ? 'Serving every return visit with FIFO needs more than 20 units, even at the shortest sufficient hold.'
-      : 'For every visit to return with FIFO, use at least '+returnWindow+' minutes and '+returns.units+
-        (returns.units === 1 ? ' unit.' : ' units.')+' A visit at the deadline expires.'+
-        (study.window === returnWindow && study.units === returns.units ? ' Both settings are at their minimum.'
+      : !returnUnits ? 'Serving every return visit with FIFO needs more than 20 units, even at the shortest sufficient hold.'
+      : 'For every visit to return with FIFO, use at least '+returnWindow+' minutes and '+returnUnits+
+        (returnUnits === 1 ? ' unit.' : ' units.')+' A visit at the deadline expires.'+
+        (study.window === returnWindow && study.units === returnUnits ? ' Both settings are at their minimum.'
           : ' <button type="button" class="btn outline" id="cap-use-returns">Run with minimum hold and stock for all returns</button>');
     const stats=r=>[r.queue?'FIFO with patience':'Reject when full',r.accepted,r.returns,r.expiries,r.timedOut+r.turnedAway,meanWait(r),utilization(r)];
-    by('results').innerHTML='<section class="panel"><h2>Policy comparison</h2>'+table(['Policy','Allocated','Return visits','Expired holds','Unserved','Mean wait of allocated (min)','Stock utilization'],[stats(packet.direct),stats(packet.fifo)])+
+    by('results').innerHTML='<section class="panel"><h2>What happened to each request</h2>'+timelineFigure(study)+'</section>'+
+    '<section class="panel"><h2>What another unit buys</h2>'+stockFigure(stockCurve(study), study.units, count)+'</section>'+
+    '<section class="panel"><h2>Policy comparison</h2>'+table(['Policy','Allocated','Return visits','Expired holds','Unserved','Mean wait of allocated (min)','Stock utilization'],[stats(packet.direct),stats(packet.fifo)])+
     '<p id="cap-impact">'+returnImpact(study)+'</p>'+
-    '<p id="cap-peak">Minimum stock to allocate every request on arrival: '+peak+(peak === 1 ? ' unit.' : ' units.')+' Holds can still expire.'+replay+'</p>'+
+    '<div class="cap-plan"><p id="cap-peak">Minimum stock to allocate every request on arrival: '+peak+(peak === 1 ? ' unit.' : ' units.')+' Holds can still expire.'+replay+'</p>'+
     '<p id="cap-fifo-stock">'+queuePlan+'</p>'+
-    '<p id="cap-return-plan">'+returnPlan+'</p>'+
-    '<p>Utilization is occupied unit-minutes divided by stock × elapsed minutes from the first arrival to the last decision under that policy. Return visits are not purchases.</p></section>'+
+    '<p id="cap-return-plan">'+returnPlan+'</p></div>'+
+    '<p class="help">Utilization is occupied unit-minutes divided by stock × elapsed minutes from the first arrival to the last decision under that policy. Return visits are not purchases.</p></section>'+
     '<section class="panel"><h2>Hold-window sensitivity</h2>'+table(['FIFO window (min)','Allocated','Returns','Expired','Occupied unit-minutes'],packet.sensitivity.map(r=>[r.window,r.accepted,r.returns,r.expired,r.heldUnitMinutes]))+
     '</section><section class="panel"><h2>Request-by-request audit</h2><p>Each request has one row per policy. Times are in minutes. A dash means no unit was allocated.</p>'+
     '<p id="cap-find-request"><label>Audit request <select></select></label> <button type="button" class="btn outline">Show in trace</button></p>'+requestAudit(packet)+
-    '<p>'+packet.rules+'</p></section>';
+    '<p class="help">'+packet.rules+'</p></section>';
     addRequestLocator(by('find-request'), packet.direct.rows);
     function offerStock(id, units) {
       const button = by(id);
@@ -183,7 +200,7 @@ export function mountCapacity(main) {
     offerStock('use-fifo', queued?.units);
     const applyReturns = by('use-returns');
     if (applyReturns) applyReturns.onclick = () => {
-      by('stock').value = returns.units;
+      by('stock').value = returnUnits;
       by('window').value = returnWindow;
       by('run').click();
       by('window').focus();
@@ -414,6 +431,36 @@ export function mountCapacity(main) {
     // Rerunning the unchanged inputs ends the offer without accepting either study.
     earlierStudy ??= pendingBaseline;
     draw();
+  };
+  for (const control of [by('stock'), by('window')]) control.onkeydown = event => {
+    if (event.key === 'Enter') by('run').click();
+  };
+  by('results').onclick = event => {
+    const column = event.target.closest('[data-units]');
+    if (!column) return;
+    const { units } = column.dataset;
+    by('stock').value = units;
+    by('run').click();
+    main.querySelector('[data-units="' + units + '"]')?.focus({ preventScroll: true });
+  };
+  by('load').onchange = async () => {
+    const file = by('load').files[0];
+    if (!file) return;
+    const ticket = invalidateChoice();
+    const before = trace.value;
+    try {
+      if (file.size > 48_000) throw new Error('Choose a CSV file with at most 200 requests.');
+      const loaded = demandFromFile(await file.text());
+      // An edit, another file or leaving the lab wins over a slow read.
+      if (trace.isConnected && ticket === revision && trace.value === before) {
+        trace.value = loaded;
+        markPreset();
+        draw();
+      }
+    } catch (error) {
+      if (trace.isConnected && ticket === revision) by('message').textContent = 'The file was not loaded. ' + error.message;
+    }
+    if (trace.isConnected) by('load').value = '';
   };
   by('pin').onclick = () => {
     if (!packet) return;

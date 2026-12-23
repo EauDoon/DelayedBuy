@@ -25,8 +25,10 @@ test('a refused Pages destination preserves the standalone demo and a clean retr
   rmSync(receipt);
   const accepted = run();
   assert.equal(accepted.status, 0, accepted.stderr);
-  assert.deepEqual(readFileSync(standalone), readFileSync('docs/index.html'));
-  assert.deepEqual(readFileSync(join(pages, 'index.html')), readFileSync('index.html'));
+  // A byte diff of two stale bundles can exhaust memory, so report the fix instead.
+  for (const release of ['docs/index.html', 'downloads/delayedbuy-demo.html'])
+    assert.ok(readFileSync(standalone).equals(readFileSync(release)), release + ' is stale. Run: npm run build');
+  assert.ok(readFileSync(join(pages, 'index.html')).equals(readFileSync('index.html')));
 });
 
 test('a failed standalone publication rolls back only the newly staged Pages files', t => {

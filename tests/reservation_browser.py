@@ -247,7 +247,7 @@ def reservation_recovery(page, base):
     unavailable()
     assert reservation_record(page) == damaged
     check_no_funded_workspace(page)
-    page.locator('#primary-nav').get_by_role('link', name='Customer view').click()
+    page.locator('.foot-nav').get_by_role('link', name='Customer view').click()
     expect(page.locator('.order-list .order-btn')).to_have_count(3)
     assert reservation_record(page) == damaged
     return {'transient_open_retried_in_place': True, 'damaged_record_preserved': True, 'funded_view_available': True}
