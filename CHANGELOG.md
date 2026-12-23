@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.10.0 · 23 December 2026
+
+The merchant sandbox now names the next step at the top of the page and takes you to it. A bar shows held, paid and refunded funds as they move. The catalog uses item cards with quantity steppers and a running basket total. On phones, the old table hid the quantity column off screen.
+
+The Capacity lab draws each request as a timeline and charts the return visits at every stock level. Choose a stock column to run it. It accepts CSV files, including one header row.
+
+The new command line tool replays capacity requests and merchant audits from a terminal: `node bin/delayedbuy.mjs --help`. The `core/` modules can be imported by path or package name.
+
+The typefaces named in the design now ship with the app, so every device shows the same pages, offline too. The desktop menu fits on one line. The README is shorter, with the operator manuals in [guides](guides/).
+
+### Also in this release
 
 Trace a receipt or SKU across commands in Journal. The exact lookup includes older postings without moving the history page.
 
@@ -34,7 +44,7 @@ Choosing a new comparison file in the Capacity lab clears the previous compariso
 
 The Capacity lab compares a saved study against the current study, showing each request whose allocation, waiting time or outcome changed. Existing version 1 studies can be opened and compared offline. The standalone packager uses fixed media types for the bundled assets and writes UTF-8 consistently across operating systems.
 
-Operations now previews the current and proposed price before confirmation. A competing price update for the same SKU invalidates the draft. Existing receipts keep their quoted prices, and successful changes keep the previous audit format. [Review a catalog price change](README.md#review-a-catalog-price-change).
+Operations now previews the current and proposed price before confirmation. A competing price update for the same SKU invalidates the draft. Existing receipts keep their quoted prices, and successful changes keep the previous audit format. [Review a catalog price change](guides/merchant-shop.md#daily-work).
 
 ## 2.9.0 · 1 December 2026
 

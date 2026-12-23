@@ -16,6 +16,10 @@ const paths = {
   bag: '<path d="M5 8h14l1 13H4zM8 8V7a4 4 0 1 1 8 0v1"/>',
   audio: '<path d="M4 15v-3a8 8 0 0 1 16 0v3M4 13h3v7H5a2 2 0 0 1-2-2v-3c0-1 .4-2 1-2zm16 0h-3v7h2a2 2 0 0 0 2-2v-3c0-1-.4-2-1-2z"/>',
   layers: '<path d="m2 8 10-5 10 5-10 5zm1 5 9 4.5 9-4.5M3 17l9 4.5 9-4.5"/>',
+  tray: '<path d="M3 9h18l-2.2 8.5H5.2zM8 13.2h8"/>',
+  mug: '<path d="M5 6h11v9.5a3.5 3.5 0 0 1-3.5 3.5h-4A3.5 3.5 0 0 1 5 15.5zM16 9h1.6a2.7 2.7 0 0 1 0 5.4H16"/>',
+  minus: '<path d="M6 12h12"/>',
+  plus: '<path d="M12 6v12M6 12h12"/>',
   lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.1"/>'

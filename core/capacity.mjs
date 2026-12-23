@@ -5,13 +5,13 @@ import { parseAuditJson, sameValue } from './audit-json.mjs';
 function integer(value, min, max, label) {
   if (!Number.isSafeInteger(value) || value < min || value > max) throw Error(label + ' must be an integer between ' + min + ' and ' + max + '.');
 }
-export function readDemand(text) {
+export function readDemand(text, linesBefore = 0) {
   if (typeof text !== 'string' || text.length > 12000) throw Error('Trace must be at most 12,000 characters.');
   const trimmed = text.trim();
   const lines = trimmed.split(/\r?\n/);
   if (!trimmed || lines.length > 200) throw Error('Enter 1–200 request lines.');
   // Leading blank lines count in the editor, but never change saved request IDs.
-  const firstLine = text.slice(0, text.indexOf(trimmed)).split('\n').length;
+  const firstLine = linesBefore + text.slice(0, text.indexOf(trimmed)).split('\n').length;
   return lines.map((line, i) => {
     const location = 'Line ' + (firstLine + i) + ': ';
     const parts = line.split(',').map(v => v.trim());
@@ -22,6 +22,21 @@ export function readDemand(text) {
     integer(patience,0,10080,location + 'Patience');
     return { id: i+1, arrival, need, patience };
   });
+}
+// Accept what a spreadsheet exports: a byte-order mark, one header row, and
+// commas, semicolons or tabs between columns. Validation stays in readDemand.
+export function demandFromFile(text) {
+  if (typeof text !== 'string') throw Error('Choose a text file with one request per line.');
+  const lines = text.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/);
+  // Errors name the line in the file, so count every row skipped here.
+  const total = lines.length;
+  while (lines.length && !lines[0].trim()) lines.shift();
+  // A header has words and no cell that starts like a number. Anything else,
+  // such as 1e3 or a mistyped O, must reach validation instead of vanishing.
+  if (lines.length && /\p{L}/u.test(lines[0]) && !lines[0].split(/[,;\t]/).some(cell => /^["'\s]*[-+.]?\d/.test(cell))) lines.shift();
+  const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim()).join(',')).join('\n');
+  readDemand(trace, total - lines.length);
+  return trace;
 }
 export function runCapacity(trace, units, window, queue) {
   integer(units,1,20,'Stock'); integer(window,1,10080,'Window');
@@ -73,6 +88,28 @@ export function fifoStock({trace, window}) {
     if (!result.timedOut) return {units, longestWait: Math.max(...result.rows.map(row => row.wait))};
   }
   return null;
+}
+
+// The smallest settings that meet each service goal for this trace.
+// A null means that no setting inside the lab limits meets it.
+export function capacityPlan(study) {
+  const immediate = immediateStock(study);
+  const fifo = fifoStock(study);
+  // A visit on the deadline expires. Once all visits fit, longer holds
+  // cannot change occupancy, so the FIFO minimum also minimizes stock.
+  const window = Math.max(...study.direct.rows.map(r => r.need)) + 1;
+  const returns = window > 10080 ? null : study.window >= window ? fifo : fifoStock({trace: study.trace, window});
+  return { immediate, fifo, returns: { window: window > 10080 ? null : window, units: returns?.units ?? null } };
+}
+
+// Return visits at each stock level, up to the point where nobody waits.
+export function stockCurve({trace, units, window, direct}) {
+  const last = Math.min(20, Math.max(units, immediateStock({direct, window})) + 1);
+  return Array.from({length: last}, (_, i) => ({
+    units: i + 1,
+    direct: runCapacity(trace, i + 1, window, false).returns,
+    fifo: runCapacity(trace, i + 1, window, true).returns,
+  }));
 }
 
 export function compareCapacity(trace, units, window) {
