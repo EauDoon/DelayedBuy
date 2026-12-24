@@ -2,6 +2,7 @@
 // Run the same engines as the browser demo on local files. Reads files, prints to stdout, writes nothing.
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { fileText } from '../core/audit-json.mjs';
 import { capacityComparisonFile, capacityPlan, compareCapacity, compareStudyOutcomes,
   demandFromFile, readCapacityStudy, runCapacity, stockCurve } from '../core/capacity.mjs';
 import { merchantView } from '../core/merchant.mjs';
@@ -122,7 +123,7 @@ function capacity(text, { stock, hold, json, exceptions, compare, pressure, serv
   if (pressure) return pressureReport(study, json);
   if (service !== undefined) return serviceReport(study, service, within, json);
   if (exceptions) return exceptionsReport(study, json);
-  if (compare) return comparisonReport(readCapacityStudy(readFileSync(compare, 'utf8')), study, json);
+  if (compare) return comparisonReport(readCapacityStudy(fileText(readFileSync(compare))), study, json);
   if (json) return JSON.stringify(study, null, 2);
   const plan = capacityPlan(study);
   const stats = (name, r) => [name, r.accepted, r.returns, r.expiries, r.turnedAway + r.timedOut,
@@ -175,7 +176,7 @@ function main(argv) {
   if (command === 'audit' && (values.pressure || values.service !== undefined)) throw new UsageError('Use these settings with capacity.');
   if (['exceptions', 'compare', 'pressure', 'service'].filter(k => values[k] !== undefined).length > 1)
     throw new UsageError('Choose one capacity report.');
-  const text = readFileSync(file === '-' ? 0 : file, 'utf8');
+  const text = fileText(readFileSync(file === '-' ? 0 : file));
   return command === 'audit' ? audit(text, values) : capacity(text, { stock: '1', hold: '1440', ...values });
 }
 

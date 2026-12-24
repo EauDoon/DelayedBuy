@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8M82cKX+UHHmaMArV4BWNfhsfdgxNNhpAgemWW6GSMA='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wuK1FUDsVgXMnjbpXLjWh/wJPN+Sm6iKbQ4X3p2WzD0='; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf8f2">
   <meta name="description" content="Run a local merchant sandbox with a catalog, stock, cooling-off reservations and simulated settlement, or explore the original one-lamp rehearsal.">
@@ -3519,6 +3519,14 @@ function merchantView(state) {
 return { stocktakeReview, partialSettlementReview, returnableQuantity, deliveryReceiptLines, advancePreview, merchantEventLimit, merchantState, priceRevision, applyReviewedPrice, merchantApply, merchantView };
 })();
 const demoModule1 = (() => {
+// Windows PowerShell 5.1 saves output redirected with > as UTF-16, and Excel
+// calls the same encoding Unicode Text. The mark at the start tells which it is.
+function fileText(bytes) {
+  const view = new Uint8Array(bytes);
+  const mark = view[0] << 8 | view[1];
+  return new TextDecoder(mark === 0xfffe ? 'utf-16le' : mark === 0xfeff ? 'utf-16be' : 'utf-8').decode(view);
+}
+
 // JSON.parse accepts duplicate keys, including spellings that differ only by
 // escaping. Check them before parsing and bound allocation on malformed files.
 // V2's deepest structure has six containers. Even 26,003 postings plus every
@@ -3573,7 +3581,7 @@ function sameValue(actual, expected) {
     keys.every(k => Object.hasOwn(actual, k) && sameValue(actual[k], expected[k]));
 }
 
-return { parseAuditJson, sameValue };
+return { fileText, parseAuditJson, sameValue };
 })();
 const demoModule2 = (() => {
 const { parseAuditJson, sameValue } = demoModule1;
@@ -5566,7 +5574,8 @@ function readDemand(text, linesBefore = 0) {
   });
 }
 // Accept what a spreadsheet exports: a byte-order mark, one header row, and
-// commas, semicolons or tabs between columns. Validation stays in readDemand.
+// commas, semicolons or tabs between columns, and quotes around each cell.
+// Validation stays in readDemand.
 function demandFromFile(text) {
   if (typeof text !== 'string') throw Error('Choose a text file with one request per line.');
   const lines = text.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/);
@@ -5576,7 +5585,7 @@ function demandFromFile(text) {
   // A header has words and no cell that starts like a number. Anything else,
   // such as 1e3 or a mistyped O, must reach validation instead of vanishing.
   if (lines.length && /\p{L}/u.test(lines[0]) && !lines[0].split(/[,;\t]/).some(cell => /^["'\s]*[-+.]?\d/.test(cell))) lines.shift();
-  const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim()).join(',')).join('\n');
+  const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim().replace(/^"([^"]*)"$/, '$1')).join(',')).join('\n');
   readDemand(trace, total - lines.length);
   return trace;
 }
@@ -5814,6 +5823,7 @@ return { timelineFigure, stockFigure };
 })();
 const demoModule9 = (() => {
 const { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, capacityPlan, demandFromFile, sameDemand, stockCurve } = demoModule7;
+const { fileText } = demoModule1;
 const { stockFigure, timelineFigure } = demoModule8;
 const { icon } = demoModule4;
 
@@ -6211,7 +6221,7 @@ function mountCapacity(main) {
     try {
       if (file.size > capacityStudyByteLimit()) throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
       by('message').textContent = 'Checking saved study…';
-      const raw = await file.text();
+      const raw = fileText(await file.arrayBuffer());
       if (!current()) return;
       verifiedFile = openCapacityFile(raw);
       const { current: study, previous, differences } = verifiedFile;
@@ -6268,7 +6278,7 @@ function mountCapacity(main) {
     const before = trace.value;
     try {
       if (file.size > 48_000) throw new Error('Choose a CSV file with at most 200 requests.');
-      const loaded = demandFromFile(await file.text());
+      const loaded = demandFromFile(fileText(await file.arrayBuffer()));
       // An edit, another file or leaving the lab wins over a slow read.
       if (trace.isConnected && ticket === revision && trace.value === before) {
         trace.value = loaded;

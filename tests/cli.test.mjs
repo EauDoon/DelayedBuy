@@ -11,7 +11,8 @@ const example = 'examples/weekend-requests.csv';
 
 test('spreadsheet exports with a header, BOM, semicolons or tabs load as the same trace', () => {
   const trace = '0,10,0\n1,5,20';
-  for (const text of [trace, '\uFEFFarrival,delay,wait\r\n0,10,0\r\n1,5,20\r\n', '0;10;0\n1;5;20', 'a\tb\tc\n0\t10\t0\n1\t5\t20'])
+  for (const text of [trace, '\uFEFFarrival,delay,wait\r\n0,10,0\r\n1,5,20\r\n', '0;10;0\n1;5;20', 'a\tb\tc\n0\t10\t0\n1\t5\t20',
+    '"a","b","c"\n"0","10","0"\n"1","5","20"'])
     assert.equal(demandFromFile(text), trace);
   assert.throws(() => demandFromFile('arrival,delay,wait'), /Enter 1/);
   assert.equal(demandFromFile('到达,延迟,等待\n0,10,0\n1,5,20'), trace);
@@ -158,4 +159,27 @@ test('service counts timely returns against all arrivals without changing patien
     assert.equal(cli(['capacity', '-', ...flags], morning).status, 2);
   }
   assert.equal(cli(['audit', '-', '--pressure'], morning).status, 2);
+});
+
+test('files saved as UTF-16 by Windows PowerShell 5.1 or Excel give the same reports', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'delayedbuy-utf16-'));
+  try {
+    const save = (name, text, swap) => {
+      const bytes = Buffer.from('\uFEFF' + text.replaceAll('\n', '\r\n'), 'utf16le');
+      writeFileSync(join(dir, name), swap ? bytes.swap16() : bytes);
+      return join(dir, name);
+    };
+    const study = cli(['capacity', example, '--json']).stdout;
+    writeFileSync(join(dir, 'utf8.json'), study);
+    const expected = cli(['capacity', example, '--stock', '2', '--compare', join(dir, 'utf8.json')]);
+    assert.equal(expected.status, 0, expected.stderr);
+    for (const swap of [false, true]) {
+      const requests = save('requests.txt', readFileSync(example, 'utf8').replaceAll(',', '\t'), swap);
+      const compared = cli(['capacity', requests, '--stock', '2', '--compare', save('study.json', study, swap)]);
+      assert.equal(compared.stderr, '');
+      assert.equal(compared.stdout, expected.stdout);
+    }
+    const audit = 'tests/fixtures/merchant-audit-v2.5-settled.json';
+    assert.match(cli(['audit', save('audit.json', readFileSync(audit, 'utf8'))]).stdout, /^Valid\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
