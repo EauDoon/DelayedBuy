@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The capacity CLI locates immediate demand shortages by minute and finds the minimum stock for a target share of timely returns.
+
 The capacity CLI can list missed returns with decision times and compare a new plan against a saved study. Open the JSON comparison in the Capacity lab.
 
 DelayedBuy is now available under the [MIT licence](LICENSE).

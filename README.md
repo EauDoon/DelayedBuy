@@ -62,6 +62,10 @@ node bin/delayedbuy.mjs capacity requests.csv --stock 2 --compare baseline.json
 node bin/delayedbuy.mjs audit shop-audit.json           # replay a sandbox audit and check that it balances
 ```
 
+Use `--pressure` to see when immediate allocation would require extra stock. It includes turned-away requests. The right end of each interval is excluded, so a unit released at minute 5 is available at minute 5. The extra unit-minutes measure the total shortage across those intervals.
+
+Use `--service 95 --within 10` to find the smallest stock from 1 to 20 that lets at least 95% of **all requests** return after waiting at most ten minutes for allocation. Original patience and the hold deadline still apply. Check the best count if the target is unattainable. Both reports support `--json` for analysis.
+
 `--exceptions` groups missed returns by policy. Request numbers follow input order, excluding the header. Arrival and decision times are minutes from the start of the trace. Add `--json` for a list of failures, which is a data extract.
 
 `--compare` replays a saved study and checks that requests match in input order. Its table includes timing and unit changes even when the outcome is the same. Add `--json` to save both plans together for the Capacity lab.
