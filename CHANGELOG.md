@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The capacity CLI can list missed returns with decision times and compare a new plan against a saved study. Open the JSON comparison in the Capacity lab.
+
 DelayedBuy is now available under the [MIT licence](LICENSE).
 
 ## 2.10.0 · 23 December 2026
