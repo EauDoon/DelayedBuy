@@ -1,4 +1,5 @@
 import { capacityComparisonFile, capacityStudyByteLimit, compareCapacity, compareStudyOutcomes, openCapacityFile, capacityPlan, demandFromFile, sameDemand, stockCurve } from '../core/capacity.mjs';
+import { fileText } from '../core/audit-json.mjs';
 import { stockFigure, timelineFigure } from './capacity-charts.mjs';
 import { icon } from './icons.js';
 
@@ -396,7 +397,7 @@ export function mountCapacity(main) {
     try {
       if (file.size > capacityStudyByteLimit()) throw new Error('Choose a Capacity lab JSON file of at most 512 KiB.');
       by('message').textContent = 'Checking saved study…';
-      const raw = await file.text();
+      const raw = fileText(await file.arrayBuffer());
       if (!current()) return;
       verifiedFile = openCapacityFile(raw);
       const { current: study, previous, differences } = verifiedFile;
@@ -453,7 +454,7 @@ export function mountCapacity(main) {
     const before = trace.value;
     try {
       if (file.size > 48_000) throw new Error('Choose a CSV file with at most 200 requests.');
-      const loaded = demandFromFile(await file.text());
+      const loaded = demandFromFile(fileText(await file.arrayBuffer()));
       // An edit, another file or leaving the lab wins over a slow read.
       if (trace.isConnected && ticket === revision && trace.value === before) {
         trace.value = loaded;

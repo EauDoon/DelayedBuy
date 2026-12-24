@@ -24,7 +24,8 @@ export function readDemand(text, linesBefore = 0) {
   });
 }
 // Accept what a spreadsheet exports: a byte-order mark, one header row, and
-// commas, semicolons or tabs between columns. Validation stays in readDemand.
+// commas, semicolons or tabs between columns, and quotes around each cell.
+// Validation stays in readDemand.
 export function demandFromFile(text) {
   if (typeof text !== 'string') throw Error('Choose a text file with one request per line.');
   const lines = text.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/);
@@ -34,7 +35,7 @@ export function demandFromFile(text) {
   // A header has words and no cell that starts like a number. Anything else,
   // such as 1e3 or a mistyped O, must reach validation instead of vanishing.
   if (lines.length && /\p{L}/u.test(lines[0]) && !lines[0].split(/[,;\t]/).some(cell => /^["'\s]*[-+.]?\d/.test(cell))) lines.shift();
-  const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim()).join(',')).join('\n');
+  const trace = lines.map(line => line.split(line.includes(',') ? ',' : /[;\t]/).map(v => v.trim().replace(/^"([^"]*)"$/, '$1')).join(',')).join('\n');
   readDemand(trace, total - lines.length);
   return trace;
 }
