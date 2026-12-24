@@ -56,9 +56,15 @@ Shoppers may queue           7         7        0         1             12.9    
 The full output adds a table by stock level and the fewest units that serve everyone. Other commands:
 
 ```sh
-node bin/delayedbuy.mjs capacity requests.csv --json    # full study as JSON
+node bin/delayedbuy.mjs capacity requests.csv --exceptions
+node bin/delayedbuy.mjs capacity requests.csv --json > baseline.json
+node bin/delayedbuy.mjs capacity requests.csv --stock 2 --compare baseline.json
 node bin/delayedbuy.mjs audit shop-audit.json           # replay a sandbox audit and check that it balances
 ```
+
+`--exceptions` groups missed returns by policy. Request numbers follow input order, excluding the header. Arrival and decision times are minutes from the start of the trace. Add `--json` for a list of failures, which is a data extract.
+
+`--compare` replays a saved study and checks that requests match in input order. Its table includes timing and unit changes even when the outcome is the same. Add `--json` to save both plans together for the Capacity lab.
 
 `audit` exits with 0 when the books balance, 1 when the file does not replay or balance, and 2 for a usage error, so it works in a script.
 

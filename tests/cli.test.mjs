@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
-import { capacityPlan, compareCapacity, demandFromFile, readCapacityStudy, runCapacity, stockCurve } from '../core/capacity.mjs';
+import { capacityPlan, compareCapacity, demandFromFile, openCapacityFile, readCapacityStudy, runCapacity, stockCurve } from '../core/capacity.mjs';
 
 const cli = (args, input) => spawnSync(process.execPath, ['bin/delayedbuy.mjs', ...args], { encoding: 'utf8', input });
 const example = 'examples/weekend-requests.csv';
@@ -73,4 +75,44 @@ test('usage mistakes exit 2, bad data exits 1, and neither prints a result', () 
   }
   for (const args of [['capacity', 'missing.csv'], ['capacity', example, '--stock', '21'], ['audit', example]]) assert.equal(cli(args).status, 1);
   assert.equal(cli(['--help']).status, 0);
+});
+
+test('capacity exceptions identify the input row, policy and decision minute', () => {
+  const args = ['capacity', '-', '--hold', '6', '--exceptions'];
+  const trace = '6,6,1\n0,4,0\n1,3,2';
+  assert.deepEqual(JSON.parse(cli([...args, '--json'], trace).stdout), [
+    { id: 3, policy: 'direct', arrival: 1, decisionAt: 1, status: 'no stock' },
+    { id: 1, policy: 'direct', arrival: 6, decisionAt: 12, status: 'expired' },
+    { id: 3, policy: 'fifo', arrival: 1, decisionAt: 3, status: 'wait expired' },
+    { id: 1, policy: 'fifo', arrival: 6, decisionAt: 12, status: 'expired' },
+  ]);
+  assert.match(cli(args, trace).stdout, /3\s+fifo\s+1\s+3\s+wait expired/);
+  assert.equal(JSON.parse(cli([...args, '--json'], '0,4,0\n1,3,3').stdout).length, 1);
+  assert.match(cli(args, '0,5,0').stdout, /All requests returned/);
+  for (const invalid of [[...args, '--compare', 'x'], ['audit', '-', '--exceptions'], ['audit', '-', '--compare', 'x'], ['capacity', '-', '--compare=-']]) {
+    assert.equal(cli(invalid, trace).status, 2);
+  }
+});
+
+test('capacity compares only verified studies with the same demand', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'capacity-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'study.json');
+  const trace = '0,4,0\n1,3,2\n6,7,1';
+  const base = cli(['capacity', '-', '--hold', '6', '--json'], trace).stdout;
+  writeFileSync(path, base);
+  const args = ['capacity', '-', '--compare', path];
+  assert.match(cli([...args, '--hold', '6'], trace).stdout, /0 requests changed/);
+  const next = [...args, '--hold', '8', '--stock', '2'];
+  assert.match(cli(next, trace).stdout, /2 requests changed[\s\S]*wait expired at 3 min\s+return at 4 min/);
+  const replay = openCapacityFile(cli([...next, '--json'], trace).stdout);
+  assert.equal(replay.differences.changes.length, 4);
+  assert.equal(replay.current.fifo.returns, 3);
+  assert.equal(replay.previous.direct.returns, 1);
+  for (const [file, demand] of [[base, '0,4,0'], [base.replace('"returns": 1', '"returns": 3'), trace]]) {
+    writeFileSync(path, file);
+    const bad = cli([...next, '--json'], demand);
+    assert.equal(bad.status, 1);
+    assert.equal(bad.stdout, '');
+  }
 });
