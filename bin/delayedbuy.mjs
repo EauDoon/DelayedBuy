@@ -3,12 +3,13 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { capacityComparisonFile, capacityPlan, compareCapacity, compareStudyOutcomes,
-  demandFromFile, readCapacityStudy, stockCurve } from '../core/capacity.mjs';
+  demandFromFile, readCapacityStudy, runCapacity, stockCurve } from '../core/capacity.mjs';
 import { merchantView } from '../core/merchant.mjs';
 import { readMerchantBackup } from '../core/recovery.mjs';
 
 const help = `Usage:
-  delayedbuy capacity <requests.csv | -> [--stock 1] [--hold 1440] [--exceptions | --compare study.json] [--json]
+  delayedbuy capacity <requests.csv | -> [--stock 1] [--hold 1440] [--json]
+      [--exceptions | --compare study.json | --pressure | --service PERCENT --within MINUTES]
   delayedbuy audit <merchant-audit.json | -> [--json]
 
 capacity  Replays requests with and without a queue, then prints the smallest
@@ -18,6 +19,9 @@ capacity  Replays requests with and without a queue, then prints the smallest
           can open. --exceptions lists failures by request and policy,
           with --json for a data extract. --compare checks an earlier study
           and prints changes, with --json for a comparison the lab can open.
+          --pressure shows when immediate demand exceeds stock.
+          --service 95 --within 10 sizes stock for a return rate of at least
+          95% with a wait of at most 10 minutes. Both reports accept --json.
 audit     Replays a merchant audit downloaded from the Journal and checks that
           stock and money reconcile.
 
@@ -61,8 +65,62 @@ function comparisonReport(previous, study, json) {
       ...changes.map(c => [c.id, c.policy, outcome(c.before), outcome(c.after)])])] : [])].join('\n');
 }
 
-function capacity(text, { stock, hold, json, exceptions, compare }) {
+function pressureReport(study, json) {
+  // Include requests the original policy turned away. Each would occupy a
+  // unit from arrival up to (but excluding) its own return or hold deadline.
+  const visits = study.direct.rows.map(r => ({ id: r.id, start: r.arrival,
+    end: r.arrival + Math.min(study.window, r.need) }));
+  const times = [...new Set(visits.flatMap(r => [r.start, r.end]))].sort((a, b) => a - b);
+  const shortages = [];
+  let extraUnitMinutes = 0;
+  for (let i = 0; i < times.length - 1; i++) {
+    const start = times[i], end = times[i + 1];
+    const requests = visits.filter(r => r.start <= start && start < r.end).map(r => r.id);
+    const extra = requests.length - study.units;
+    if (extra > 0) {
+      shortages.push({ start, end, extra, requests });
+      extraUnitMinutes += extra * (end - start);
+    }
+  }
+  if (json) return JSON.stringify({ stock: study.units, hold: study.window, extraUnitMinutes, shortages }, null, 2);
+  if (!shortages.length) return 'Current stock covers every arrival immediately.';
+  return ['Extra unit-minutes for immediate allocation: ' + extraUnitMinutes,
+    table([['From (min)', 'Until (excluded)', 'Extra units', 'Overlapping requests'],
+      ...shortages.map(r => [r.start, r.end, r.extra, r.requests.join(', ')])])].join('\n');
+}
+
+function serviceReport(study, percent, within, json) {
+  const target = whole(percent, 'service');
+  const wait = whole(within, 'within');
+  if (target < 1 || target > 100) throw new UsageError('--service must be between 1 and 100.');
+  if (wait > 10080) throw new UsageError('--within must be between 0 and 10080 minutes.');
+  const total = study.direct.rows.length;
+  const needed = Math.ceil(total * target / 100);
+  const minimum = { direct: null, fifo: null };
+  const current = {};
+  const best = { direct: 0, fifo: 0 };
+  // More stock can admit a long visit ahead of several shorter visits.
+  // Check each setting independently rather than assuming monotonicity.
+  for (let units = 1; units <= 20; units++) {
+    for (const policy of ['direct', 'fifo']) {
+      const result = runCapacity(study.trace, units, study.window, policy === 'fifo');
+      const timely = result.rows.filter(r => r.status === 'return' && r.wait <= wait).length;
+      if (units === study.units) current[policy] = timely;
+      if (timely >= needed && minimum[policy] == null) minimum[policy] = units;
+      best[policy] = Math.max(best[policy], timely);
+    }
+  }
+  if (json) return JSON.stringify({ target, wait, total, needed, stock: study.units, hold: study.window,
+    current, minimum, best }, null, 2);
+  return [needed + ' of ' + total + ' requests must return with a wait of at most ' + wait + ' min.',
+    table([['Policy', 'Timely now', 'Best count (1-20)', 'Minimum stock'],
+      ...['direct', 'fifo'].map(k => [k, current[k], best[k], minimum[k] ?? 'unattainable (1-20)'])])].join('\n');
+}
+
+function capacity(text, { stock, hold, json, exceptions, compare, pressure, service, within }) {
   const study = compareCapacity(demandFromFile(text), whole(stock, 'stock'), whole(hold, 'hold'));
+  if (pressure) return pressureReport(study, json);
+  if (service !== undefined) return serviceReport(study, service, within, json);
   if (exceptions) return exceptionsReport(study, json);
   if (compare) return comparisonReport(readCapacityStudy(readFileSync(compare, 'utf8')), study, json);
   if (json) return JSON.stringify(study, null, 2);
@@ -102,6 +160,7 @@ function main(argv) {
   let parsed;
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: {
+      pressure: { type: 'boolean' }, service: { type: 'string' }, within: { type: 'string' },
       exceptions: { type: 'boolean' }, compare: { type: 'string' },
       stock: { type: 'string' }, hold: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
   } catch (error) { throw new UsageError(error.message); }
@@ -112,7 +171,10 @@ function main(argv) {
   if (command === 'audit' && (values.stock ?? values.hold) !== undefined) throw new UsageError('--stock and --hold belong to capacity.');
   if (command === 'audit' && (values.exceptions || values.compare !== undefined)) throw new UsageError('--exceptions and --compare belong to capacity.');
   if (values.compare === '' || values.compare === '-') throw new UsageError('--compare needs a saved study file.');
-  if (values.exceptions && values.compare) throw new UsageError('Choose --exceptions or --compare.');
+  if ((values.service === undefined) !== (values.within === undefined)) throw new UsageError('Use --service and --within together.');
+  if (command === 'audit' && (values.pressure || values.service !== undefined)) throw new UsageError('Use these settings with capacity.');
+  if (['exceptions', 'compare', 'pressure', 'service'].filter(k => values[k] !== undefined).length > 1)
+    throw new UsageError('Choose one capacity report.');
   const text = readFileSync(file === '-' ? 0 : file, 'utf8');
   return command === 'audit' ? audit(text, values) : capacity(text, { stock: '1', hold: '1440', ...values });
 }

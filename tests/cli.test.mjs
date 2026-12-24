@@ -116,3 +116,46 @@ test('capacity compares only verified studies with the same demand', t => {
     assert.equal(bad.stdout, '');
   }
 });
+
+const morning = '0,5,0\n1,2,4\n2,3,6\n5,3,5';
+test('pressure counts all arrivals, clips long holds and releases stock before same-minute arrivals', () => {
+  const args = ['capacity', '-', '--hold', '6', '--pressure'];
+  assert.match(cli(args, morning).stdout, /immediate allocation: 5/);
+  const report = JSON.parse(cli([...args, '--json'], morning).stdout);
+  assert.deepEqual(report.shortages, [
+    { start: 1, end: 2, extra: 1, requests: [1, 2] },
+    { start: 2, end: 3, extra: 2, requests: [1, 2, 3] },
+    { start: 3, end: 5, extra: 1, requests: [1, 3] },
+  ]);
+  for (const trace of [morning, '6,1,0\n0,12,0\n0,1,2', '1,3,1\n1,4,0\n4,1,0']) {
+    const rows = trace.split('\n').map(line => line.split(',').map(Number));
+    const actual = JSON.parse(cli([...args, '--json'], trace).stdout);
+    let minutes = 0;
+    for (let i = 0; i < 20; i++) {
+      const visits = rows.filter(([a, need]) => a <= i && i < a + need && i < a + 6);
+      minutes += Math.max(0, visits.length - 1);
+    }
+    assert.equal(actual.extraUnitMinutes, minutes);
+  }
+  assert.match(cli(args, '0,12,0\n6,1,0').stdout, /covers every arrival/);
+});
+
+test('service counts timely returns against all arrivals without changing patience', () => {
+  const plan = (percent, wait, trace = morning) => JSON.parse(cli(['capacity', '-', '--hold', '6',
+    '--service', String(percent), '--within', String(wait), '--json'], trace).stdout);
+  assert.deepEqual(plan(75, 2).current, { direct: 2, fifo: 1 });
+  assert.deepEqual(plan(75, 2).minimum, { direct: 2, fifo: 2 });
+  assert.deepEqual(plan(76, 2).minimum, { direct: 3, fifo: 2 });
+  assert.deepEqual(plan(100, 0).minimum, { direct: 3, fifo: 3 });
+  assert.equal(plan(100, 5).minimum.fifo, 1);
+  assert.equal(plan(100, 5, '0,5,0\n1,1,3').minimum.fifo, 2);
+  assert.equal(plan(100, 5, '0,5,0\n1,1,4').minimum.fifo, 1);
+  assert.deepEqual(plan(100, 1, '0,6,0').minimum, { direct: null, fifo: null });
+  const impossible = cli(['capacity', '-', '--service', '100', '--within', '0'], Array(21).fill('0,1,0').join('\n'));
+  assert.match(impossible.stdout, /unattainable/);
+  for (const flags of [['--within', '1'], ['--service', '88'], ['--service', '0', '--within', '2'],
+    ['--pressure', '--exceptions'], ['--service', '50', '--within', '10081']]) {
+    assert.equal(cli(['capacity', '-', ...flags], morning).status, 2);
+  }
+  assert.equal(cli(['audit', '-', '--pressure'], morning).status, 2);
+});
