@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The Capacity lab and the command line tool now open files saved as UTF-16. Windows PowerShell 5.1 writes these when you save a study with `>`, and Excel writes them as Unicode Text. Request files with quotes around every cell now load too.
+
 The capacity CLI locates immediate demand shortages by minute and finds the minimum stock for a target share of timely returns.
 
 The capacity CLI can list missed returns with decision times and compare a new plan against a saved study. Open the JSON comparison in the Capacity lab.

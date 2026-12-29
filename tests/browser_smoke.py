@@ -1173,10 +1173,15 @@ def reopen_capacity_study(page):
     assert page.locator('#cap-results').inner_text() == original_results
     expect(page.locator('#cap-trace')).to_have_value(previous['trace'])
 
+    # Windows PowerShell 5.1 saves the command line study as UTF-16.
+    picker.set_input_files({'name': 'powershell.json', 'mimeType': 'application/json',
+                            'buffer': fixture_path.read_text(encoding='utf-8').replace('\n', '\r\n').encode('utf-16')})
+    expect(message).to_contain_text('Saved study verified and opened')
+
     # Complete an older file read after the planner has changed the trace.
     page.evaluate("""() => {
-        const read = File.prototype.text;
-        File.prototype.text = function () {
+        const read = File.prototype.arrayBuffer;
+        File.prototype.arrayBuffer = function () {
             if (this.name !== 'delayed.json') return read.call(this);
             return new Promise(resolve => { window.finishCapacityRead = () => resolve(read.call(this)); });
         };

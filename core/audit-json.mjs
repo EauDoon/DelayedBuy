@@ -1,3 +1,11 @@
+// Windows PowerShell 5.1 saves output redirected with > as UTF-16, and Excel
+// calls the same encoding Unicode Text. The mark at the start tells which it is.
+export function fileText(bytes) {
+  const view = new Uint8Array(bytes);
+  const mark = view[0] << 8 | view[1];
+  return new TextDecoder(mark === 0xfffe ? 'utf-16le' : mark === 0xfeff ? 'utf-16be' : 'utf-8').decode(view);
+}
+
 // JSON.parse accepts duplicate keys, including spellings that differ only by
 // escaping. Check them before parsing and bound allocation on malformed files.
 // V2's deepest structure has six containers. Even 26,003 postings plus every
