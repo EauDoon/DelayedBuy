@@ -31,6 +31,6 @@ jobs:
       - name: Exercise local browser journeys
         run: |
           python3 -m venv "$RUNNER_TEMP/simulator-qa"
-          "$RUNNER_TEMP/simulator-qa/bin/pip" install -q playwright==1.62.0
+          "$RUNNER_TEMP/simulator-qa/bin/pip" install -q playwright==1.66.1
           export CHROMIUM_BIN="$(command -v google-chrome)"
           "$RUNNER_TEMP/simulator-qa/bin/python" tests/browser_smoke.py --standalone dist/delayedbuy-demo.html || { cat evidence/browser-tests.json; exit 1; }
